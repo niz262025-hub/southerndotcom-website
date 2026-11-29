@@ -466,13 +466,20 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
         return entitled === false ? reply(403, { error: 'Application access is not authorized.' })
           : reply(503, { error: 'Application access could not be verified.' });
       }
+      const onboardingProfile = receivesCentralLabels(clientData.product_slug, env)
+        ? await loadAppProfile(admin, redeemed.user_id) : undefined;
+      const allowFinanceUatProvisioning = bound && clientData.product_slug === 'opsfinance'
+        && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
+        && redeemed.user_id === env.MYOPS_FINANCE_UAT_PROVISION_USER_ID
+        && redeemed.organization_id === env.MYOPS_FINANCE_UAT_PROVISION_ORGANIZATION_ID;
       traceRedeem(req, 'redemption_succeeded', 200);
       return reply(200, {
         session_id: redeemed.session_id,
         user_ref: userRef(env.MYOPS_APP_USER_REF_SECRET, appId, redeemed.user_id),
         product: clientData.product_slug,
         ...(bound ? { organization_id: redeemed.organization_id } : {}),
-        ...(receivesCentralLabels(clientData.product_slug,env) ? { onboarding_profile: await loadAppProfile(admin, redeemed.user_id) } : {}),
+        ...(onboardingProfile !== undefined ? { onboarding_profile: allowFinanceUatProvisioning && onboardingProfile
+          ? { ...onboardingProfile, uat_workspace_provisioning: true } : onboardingProfile } : {}),
         idle_seconds: APP_IDLE_MS / 1000,
         max_session_seconds: APP_MAX_SESSION_MS / 1000,
       });
