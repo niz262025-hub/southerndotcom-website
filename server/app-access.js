@@ -476,13 +476,17 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
         && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
         && redeemed.user_id === env.MYOPS_OPSFLOW_UAT_PROVISION_USER_ID
         && redeemed.organization_id === env.MYOPS_OPSFLOW_UAT_PROVISION_ORGANIZATION_ID;
+      const allowOpspsUatProvisioning = bound && clientData.product_slug === 'opsp'
+        && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
+        && redeemed.user_id === env.MYOPS_OPSPS_UAT_PROVISION_USER_ID
+        && redeemed.organization_id === env.MYOPS_OPSPS_UAT_PROVISION_ORGANIZATION_ID;
       traceRedeem(req, 'redemption_succeeded', 200);
       return reply(200, {
         session_id: redeemed.session_id,
         user_ref: userRef(env.MYOPS_APP_USER_REF_SECRET, appId, redeemed.user_id),
         product: clientData.product_slug,
         ...(bound ? { organization_id: redeemed.organization_id } : {}),
-        ...(onboardingProfile !== undefined ? { onboarding_profile: (allowFinanceUatProvisioning || allowFlowUatProvisioning) && onboardingProfile
+        ...(onboardingProfile !== undefined ? { onboarding_profile: (allowFinanceUatProvisioning || allowFlowUatProvisioning || allowOpspsUatProvisioning) && onboardingProfile
           ? { ...onboardingProfile, uat_workspace_provisioning: true } : onboardingProfile } : {}),
         idle_seconds: APP_IDLE_MS / 1000,
         max_session_seconds: APP_MAX_SESSION_MS / 1000,
