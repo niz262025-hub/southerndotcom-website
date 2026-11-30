@@ -6,7 +6,7 @@ import { ProfileLogo } from './ProfileLogo';
 import { FreeTrial } from './FreeTrial';
 import { useOrganizationLaunch } from './organizationLaunch';
 
-const productLabels = { opsp: 'OpsPS', opsfinance: 'OpsFinance', opsflow: 'OpsFlow', opswms: 'OpsWMS', opshr: 'OpsHR' };
+const productLabels = { opsp: 'OpsPS', opsfinance: 'OpsFinance', opsflow: 'OpsFlow', opswms: 'OpsWMS', opshr: 'OpsHR', opsrental: 'OpsRental' };
 
 export function AuthPortal({ mode, production = false }) {
   const { launch, chooser } = useOrganizationLaunch();
@@ -104,7 +104,7 @@ export function AuthPortal({ mode, production = false }) {
       </div>
       <div className="account-preview-panel account-form-panel">
         <p role="status" aria-live="polite">{busy ? 'Please wait…' : message}</p>
-        {mode === 'register' && <p><strong>7 Days Free — RM0.</strong> Verify your email to access your MYOPS account. MYOPS applications: OpsPS, OpsFinance, OpsFlow and OpsHR. Free-trial access is available only for applications confirmed as eligible in your account; registration does not automatically activate every application. No card or auto-renewal for eligible trials.</p>}
+        {mode === 'register' && <p><strong>7 Days Free — RM0.</strong> Verify your email to access your MYOPS account. MYOPS applications: OpsPS, OpsFinance, OpsFlow, OpsHR and OpsRental. Free-trial access is available only for applications confirmed as eligible in your account; registration does not automatically activate every application. No card or auto-renewal for eligible trials.</p>}
         {mode === 'dashboard' && account && <>
           <FreeTrial />
           {chooser}
@@ -120,7 +120,7 @@ export function AuthPortal({ mode, production = false }) {
               <ul>
                 {Object.entries(productLabels).map(([slug, label]) => (
                   <li id={`subscription-${slug}`} key={slug}>
-                    {label}: {!account.lifetime && account.products[slug]==='active' && trialInfo?.trial.status==='active' && trialInfo.availableApps.includes(slug) ? 'Free trial active' : ({ active: 'Active subscription', none: 'No subscription', coming_soon: 'Coming soon' })[account.products[slug]]}
+                    {label}: {!account.lifetime && account.products[slug]==='active' && trialInfo?.trial.status==='active' && trialInfo.availableApps.includes(slug) ? 'Free trial active' : ({ active: 'Active subscription', none: 'No subscription', coming_soon: 'Coming soon' })[account.products[slug]] || 'Status unavailable'}
                     {account.products[slug] === 'none' && <> — <a className="btn btn-secondary" href="/#founders" onClick={jumpToFounders}>View MYOPS plans and pricing</a></>}
                   </li>
                 ))}
@@ -166,7 +166,8 @@ export function AuthPortal({ mode, production = false }) {
               <label>Full name<input name="displayName" autoComplete="name" defaultValue={account?.profile?.display_name || ''} required maxLength={100} disabled={busy} /></label>
               {accountType !== 'business' && <label>Company name<input name="companyName" autoComplete="organization" defaultValue={account?.profile?.company_name || ''} maxLength={200} disabled={busy} /></label>}
               <p>Company name, SSM registration number and business address are saved in your central MYOPS profile for connected applications. Select Business to enter mandatory SSM details.</p>
-              <label>Account type<select name="accountType" value={accountType} onChange={(e) => setAccountType(e.target.value)} disabled={busy}>
+              {mode === 'dashboard' && account?.profile?.account_type && <input type="hidden" name="accountType" value={accountType} />}
+              <label>Account type<select name={mode === 'dashboard' && account?.profile?.account_type ? undefined : 'accountType'} value={accountType} onChange={(e) => setAccountType(e.target.value)} disabled={busy || (mode === 'dashboard' && Boolean(account?.profile?.account_type))}>
                 <option value="business">Business / Company (SSM)</option><option value="personal">Personal / Individual</option>
               </select></label>
               {accountType === 'business' && <>
