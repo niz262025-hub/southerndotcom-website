@@ -478,10 +478,6 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
         && redeemed.organization_id === env.MYOPS_OPSFLOW_UAT_PROVISION_ORGANIZATION_ID;
       const allowOpspsUatProvisioning = bound && clientData.product_slug === 'opsp'
         && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
-        && redeemed.user_id === env.MYOPS_OPSPS_UAT_PROVISION_USER_ID
-        && redeemed.organization_id === env.MYOPS_OPSPS_UAT_PROVISION_ORGANIZATION_ID;
-      const allowOpspsUatProvisioning = bound && clientData.product_slug === 'opsp'
-        && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
         && env.MYOPS_OPSPS_PROVISIONING_READY === 'true'
         && redeemed.user_id === env.MYOPS_OPSPS_UAT_PROVISION_USER_ID
         && redeemed.organization_id === env.MYOPS_OPSPS_UAT_PROVISION_ORGANIZATION_ID;
