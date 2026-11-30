@@ -665,12 +665,19 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         } catch { return reply(503, { error: 'Logo could not be updated. Please retry.' }); }
       }
       if (action === 'profile') {
-        const registeredType = identity.user.user_metadata?.account_type;
-        if (['personal', 'business'].includes(registeredType) && body.accountType !== registeredType) {
-          return reply(403, { error: 'Registered account type cannot be changed.' });
-        }
         if (!['personal', 'business'].includes(body.accountType) || typeof body.displayName !== 'string'
             || body.displayName.trim().length < 1 || body.displayName.length > 120) return reply(400, { error: 'Invalid profile.' });
+        const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
+        if (!key) return reply(503, { error: 'Registered account type is unavailable.' });
+        const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
+        const { data: profile, error } = await admin.from('myops_profiles').select('account_type')
+          .eq('user_id', identity.user.id).maybeSingle();
+        if (error || !['personal', 'business'].includes(profile?.account_type)) {
+          return reply(503, { error: 'Registered account type is unavailable.' });
+        }
+        if (body.accountType !== profile.account_type) {
+          return reply(403, { error: 'Registered account type cannot be changed.' });
+        }
         let details;
         try { details = profileFields(body); }
         catch (error) { return reply(400, { error: error.message }); }

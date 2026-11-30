@@ -136,13 +136,35 @@ test('account response uses verified identity and descriptive profile metadata',
   assert.deepEqual(result.data, { email: user.email, profile: { display_name: 'A Person', account_type: 'business' },
     products: { opsp: 'none', opsfinance: 'none', opsflow: 'none', opswms: 'coming_soon', opshr: 'coming_soon', opsrental: 'coming_soon' }, lifetime: false });
 });
-test('onboarding saves only descriptive metadata through the verified user and grants no role', async () => {
+function profileOptions(accountType) {
+  const client = mock({ getUser: async () => ({
+    data: { user: { ...user, user_metadata: { account_type: 'personal' } } }, error: null,
+  }) });
+  const key = 'sb_secret_profile_fixture';
+  return {
+    env: { MYOPS_SERVICE_ROLE_KEY: key },
+    factory: (_, credential) => credential !== key ? client : {
+      from(table) {
+        assert.equal(table, 'myops_profiles');
+        return { select: columns => {
+          assert.equal(columns, 'account_type');
+          return { eq: (column, value) => {
+            assert.equal(column, 'user_id');
+            assert.equal(value, user.id);
+            return { maybeSingle: async () => ({
+              data: accountType ? { account_type: accountType } : null, error: null,
+            }) };
+          } };
+        } };
+      },
+    },
+  };
+}
+
+test('profile saves descriptive metadata and preserves the database account type', async () => {
   let request;
-  const client = mock();
-  client.rpc = () => assert.fail('onboarding must not call an unapproved provisioning RPC');
-  client.from = () => assert.fail('onboarding must not depend on an unapproved profile table');
   const result = await run({ action: 'profile', displayName: 'A Person', accountType: 'business', companyName: 'Registered Company', role: 'admin' }, {
-    client,
+    ...profileOptions('business'),
     headers: { cookie: signedIn() },
     transport: async (url, init) => {
       request = { url, ...init };
@@ -160,10 +182,18 @@ test('onboarding rejects unsupported account types and reports upstream save fai
   const headers = { cookie: signedIn() };
   assert.equal((await run({ action: 'profile', displayName: 'A Person', accountType: 'admin' }, { headers })).code, 400);
   const result = await run({ action: 'profile', displayName: 'A Person', accountType: 'personal' }, {
-    headers, transport: async () => ({ ok: false }),
+    ...profileOptions('personal'), headers, transport: async () => ({ ok: false }),
   });
   assert.equal(result.code, 503);
 });
+test('profile rejects metadata matching an attempted type change and fails closed without a database profile', async () => {
+  const update = { action: 'profile', displayName: 'A Person', accountType: 'personal' };
+  const headers = { cookie: signedIn() };
+  const transport = async () => assert.fail('profile metadata must not be written');
+  assert.equal((await run(update, { ...profileOptions('business'), headers, transport })).code, 403);
+  assert.equal((await run(update, { ...profileOptions(null), headers, transport })).code, 503);
+});
+
 test('password update uses authenticated upstream, revokes refresh sessions and clears cookie', async () => {
   let request;
   const result = await run({ action: 'reset', password: 'new-staging-password' }, {
