@@ -665,6 +665,10 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         } catch { return reply(503, { error: 'Logo could not be updated. Please retry.' }); }
       }
       if (action === 'profile') {
+        const registeredType = identity.user.user_metadata?.account_type;
+        if (['personal', 'business'].includes(registeredType) && body.accountType !== registeredType) {
+          return reply(403, { error: 'Registered account type cannot be changed.' });
+        }
         if (!['personal', 'business'].includes(body.accountType) || typeof body.displayName !== 'string'
             || body.displayName.trim().length < 1 || body.displayName.length > 120) return reply(400, { error: 'Invalid profile.' });
         let details;
