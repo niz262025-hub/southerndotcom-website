@@ -12,7 +12,12 @@ export function useOrganizationLaunch() {
       return;
     }
     if (!Array.isArray(options.organizations) || options.organizations.length === 0) throw new Error('No active organization is available for this application.');
-    setChoice({ product, organizations: options.organizations, selected: options.organizations.length === 1 ? options.organizations[0].id : '', error: '', busy: false });
+    if (options.organizations.length === 1) {
+      const result = await authRequest('launch', { product, organization_id: options.organizations[0].id });
+      window.location.assign(result.next);
+      return;
+    }
+    setChoice({ product, organizations: options.organizations, selected: '', error: '', busy: false });
   }
   async function confirm() {
     if (!choice?.selected || choice.busy) return;
