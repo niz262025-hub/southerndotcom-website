@@ -527,8 +527,12 @@ test('bound HTTP flow uses only the selected organization for issue, redemption 
   const other = '9cacc056-c964-456f-ab28-68711928607e';
   const env = { ...baseEnv, MYOPS_ORGANIZATION_BOUND_PRODUCTS: 'opsp',
     VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co', MYOPS_USE_ISOLATED_STAGING: 'true',
-    MYOPS_ENABLE_STAGING_TRIAL_ACCESS: 'true', MYOPS_TRIAL_READY_APPS: 'opsp', MYOPS_OPSPS_TRIAL_UAT_READY: 'true' };
+    MYOPS_ENABLE_STAGING_TRIAL_ACCESS: 'true', MYOPS_TRIAL_READY_APPS: 'opsp', MYOPS_OPSPS_TRIAL_UAT_READY: 'true',
+    MYOPS_OPSPS_PROVISIONING_READY: 'true', MYOPS_OPSPS_UAT_PROVISION_USER_ID: userId,
+    MYOPS_OPSPS_UAT_PROVISION_ORGANIZATION_ID: organization };
   const { handler, admin, calls } = make({ env });
+  admin.auth = { admin: { getUserById: async id => ({ data: { user: { id,
+    user_metadata: { display_name: 'Central owner', company_name: 'Registered company' } } } }) } };
   const previousRpc = admin.rpc;
   let subscriptionStatus = 'active';
   let trialOrganization = null;
@@ -572,6 +576,12 @@ test('bound HTTP flow uses only the selected organization for issue, redemption 
   const redeemed = await call(handler.redeem, signedRequest({ path: '/api/app/redeem', body: { ticket: 'x'.repeat(43) } }));
   assert.equal(redeemed.statusCode, 200);
   assert.equal(redeemed.body.organization_id, organization);
+  assert.equal(redeemed.body.onboarding_profile.uat_workspace_provisioning, true);
+  env.MYOPS_OPSPS_UAT_PROVISION_ORGANIZATION_ID = other;
+  const unapproved = await call(handler.redeem, signedRequest({ path: '/api/app/redeem', body: { ticket: 'y'.repeat(43) } }));
+  assert.equal(unapproved.statusCode, 200);
+  assert.equal(unapproved.body.onboarding_profile.uat_workspace_provisioning, undefined);
+  env.MYOPS_OPSPS_UAT_PROVISION_ORGANIZATION_ID = organization;
 
   const validate = organization_id => call(handler.entitlement, signedRequest({
     path: '/api/app/entitlement', body: { session_id: sessionId, product: appId, activity: true, organization_id },
