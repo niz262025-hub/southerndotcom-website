@@ -17,15 +17,14 @@ begin
   end if;
 
   select count(*) into membership_count
-    from public.myops_memberships where user_id = p_user_id;
+    from public.myops_memberships where user_id = p_user_id and status = 'active';
   if membership_count > 1 then
     return 'conflict';
   end if;
   if membership_count = 1 then
-    if exists (select 1 from public.myops_memberships
-               where user_id = p_user_id and status = 'active') then
-      return 'existing';
-    end if;
+    return 'existing';
+  end if;
+  if exists (select 1 from public.myops_memberships where user_id = p_user_id) then
     return 'conflict';
   end if;
 

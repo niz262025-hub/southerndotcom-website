@@ -1159,7 +1159,7 @@ test('isolated staging launch uses the sole active workspace and rejects conflic
   const key = 'sb_secret_workspace_fixture';
   const products = ['opsp', 'opsfinance', 'opsflow', 'opshr', 'opsrental'];
   const member = { organization_id: organizationId, status: 'active' };
-  let memberships = [member];
+  let memberships = [{ organization_id: 'historical-workspace', status: 'suspended' }, member];
   const issued = [];
   const options = {
     env: {
@@ -1176,7 +1176,14 @@ test('isolated staging launch uses the sole active workspace and rejects conflic
         return { select: () => ({ eq: (column, value) => {
           assert.equal(column, 'user_id');
           assert.equal(value, user.id);
-          return { limit: async () => ({ data: memberships, error: null }) };
+          return { eq: (statusColumn, status) => {
+            assert.equal(statusColumn, 'status');
+            assert.equal(status, 'active');
+            return { limit: async (size) => ({
+              data: memberships.filter(row => row.status === status).slice(0, size),
+              error: null,
+            }) };
+          } };
         } }) };
       },
     } : mock(),

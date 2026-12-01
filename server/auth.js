@@ -635,7 +635,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
           if (!key) return reply(503, { error: 'Workspace is temporarily unavailable.' });
           const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
           const { data: memberships, error } = await admin.from('myops_memberships')
-            .select('organization_id,status').eq('user_id', identity.user.id).limit(2);
+            .select('organization_id,status').eq('user_id', identity.user.id).eq('status', 'active').limit(2);
           if (error || !Array.isArray(memberships)) return reply(503, { error: 'Workspace is temporarily unavailable.' });
           if (memberships.length > 1) return reply(409, { error: 'Your workspace needs to be reviewed before launching an application.' });
           if (memberships[0]?.status !== 'active') return reply(403, { error: 'No active workspace is available.' });
