@@ -602,7 +602,9 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       if (action === 'launch-options') {
         if (typeof body.product !== 'string' || !SLUG.test(body.product)) return reply(400, { error: 'Unknown product.' });
-        if (!organizationBindingEnabled(env, body.product)) return reply(200, { organizationRequired: false });
+        if (PROJECT === STAGING_PROJECT || !organizationBindingEnabled(env, body.product)) {
+          return reply(200, { organizationRequired: false });
+        }
         const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
         if (!key) return reply(503, { error: 'Organization selection is unavailable.' });
         const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -626,7 +628,20 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         }
         // Tickets bind to a verified, live login-session record; without one, fail closed.
         if (!loginSessionId) return reply(401, { error: 'Sign in again to launch applications.', reason: 'login_required' });
-        const launch = await appAccess.issueTicket({ userId: identity.user.id, product: body.product, loginSessionId, ...(bound ? { organizationId: body.organization_id } : {}) });
+        let organizationId = body.organization_id;
+        if (bound && PROJECT === STAGING_PROJECT) {
+          if (organizationId !== undefined) return reply(400, { error: 'Workspace is assigned automatically.' });
+          const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
+          if (!key) return reply(503, { error: 'Workspace is temporarily unavailable.' });
+          const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
+          const { data: memberships, error } = await admin.from('myops_memberships')
+            .select('organization_id,status').eq('user_id', identity.user.id).limit(2);
+          if (error || !Array.isArray(memberships)) return reply(503, { error: 'Workspace is temporarily unavailable.' });
+          if (memberships.length > 1) return reply(409, { error: 'Your workspace needs to be reviewed before launching an application.' });
+          if (memberships[0]?.status !== 'active') return reply(403, { error: 'No active workspace is available.' });
+          organizationId = memberships[0].organization_id;
+        }
+        const launch = await appAccess.issueTicket({ userId: identity.user.id, product: body.product, loginSessionId, ...(bound ? { organizationId } : {}) });
         if (launch?.status === 400) return reply(400, { error: 'Select a valid organization to launch this application.' });
         if (launch?.status === 403) return reply(403, { error: 'Application access is not authorized for this organization.' });
         if (launch?.status === 429) return reply(429, { error: 'Please wait before trying again.' });

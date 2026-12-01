@@ -1153,3 +1153,49 @@ test('verified staging TAC and login provision the workspace for the verified us
   assert.equal((await run(login, options)).code, 200);
   assert.deepEqual(calls, [{ p_user_id: user.id }, { p_user_id: user.id }]);
 });
+
+test('isolated staging launch uses the sole active workspace and rejects conflicts and client overrides', async () => {
+  const organizationId = 'f1dfca04-db7d-4ff4-89c5-cdbc95c3099d';
+  const key = 'sb_secret_workspace_fixture';
+  const products = ['opsp', 'opsfinance', 'opsflow', 'opshr', 'opsrental'];
+  const member = { organization_id: organizationId, status: 'active' };
+  let memberships = [member];
+  const issued = [];
+  const options = {
+    env: {
+      MYOPS_ENVIRONMENT: 'staging',
+      MYOPS_USE_ISOLATED_STAGING: 'true',
+      VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co',
+      MYOPS_SERVICE_ROLE_KEY: key,
+      MYOPS_ORGANIZATION_BOUND_PRODUCTS: products.join(','),
+    },
+    headers: { cookie: signedIn() },
+    factory: (_, credential) => credential === key ? {
+      from(table) {
+        assert.equal(table, 'myops_memberships');
+        return { select: () => ({ eq: (column, value) => {
+          assert.equal(column, 'user_id');
+          assert.equal(value, user.id);
+          return { limit: async () => ({ data: memberships, error: null }) };
+        } }) };
+      },
+    } : mock(),
+    appAccessFactory: () => ({
+      issueTicket: async args => {
+        issued.push(args);
+        return { status: 200, next: 'https://app.example.test' };
+      },
+    }),
+  };
+  assert.deepEqual((await run({ action: 'launch-options', product: 'opsp' }, options)).data, { organizationRequired: false });
+  for (const product of products) {
+    assert.equal((await run({ action: 'launch', product }, options)).code, 200);
+  }
+  assert.deepEqual(issued.map(ticket => [ticket.product, ticket.organizationId]), products.map(product => [product, organizationId]));
+  assert.equal((await run({ action: 'launch', product: 'opsp', organization_id: organizationId }, options)).code, 400);
+  memberships = [member, { organization_id: 'another-workspace', status: 'active' }];
+  assert.equal((await run({ action: 'launch', product: 'opsp' }, options)).code, 409);
+  memberships = [];
+  assert.equal((await run({ action: 'launch', product: 'opsp' }, options)).code, 403);
+  assert.equal(issued.length, products.length);
+});
