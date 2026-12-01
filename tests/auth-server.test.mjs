@@ -1129,3 +1129,27 @@ test('organization launch options include only active memberships of verified id
   assert.ok(filters.some(([table, key, value]) => table === 'myops_memberships' && key === 'status' && value === 'active'));
   assert.deepEqual((await run({ action: 'launch-options', product: 'opsfinance' }, options)).data, { organizationRequired: false });
 });
+
+test('verified staging TAC and login provision the workspace for the verified user', async () => {
+  const calls = [];
+  const key = 'sb_secret_workspace_fixture';
+  const client = mock({ verifyOtp: async () => ({ data: { session }, error: null }) });
+  const options = {
+    env: {
+      MYOPS_ENVIRONMENT: 'staging',
+      MYOPS_USE_ISOLATED_STAGING: 'true',
+      VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co',
+      MYOPS_SERVICE_ROLE_KEY: key,
+    },
+    factory: (_, credential) => credential === key ? {
+      rpc: async (name, args) => {
+        if (name === 'myops_ensure_customer_workspace') calls.push(args);
+        return { data: 'existing', error: null };
+      },
+    } : client,
+    appAccessFactory: () => ({}),
+  };
+  assert.equal((await run({ action: 'verify_signup_otp', email: user.email, token: '123456' }, options)).code, 200);
+  assert.equal((await run(login, options)).code, 200);
+  assert.deepEqual(calls, [{ p_user_id: user.id }, { p_user_id: user.id }]);
+});

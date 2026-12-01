@@ -19,7 +19,7 @@ const PENDING_MAX_MS = 24 * 60 * 60 * 1000;
 const IDENTITY_MAX_MS = 12 * 60 * 60 * 1000;
 export const INACTIVITY_MS = 15 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-import { projectForEnvironment } from './project.js';
+import { projectForEnvironment, STAGING_PROJECT } from './project.js';
 
 function cookies(req) {
   return Object.fromEntries((req.headers.cookie || '').split(';').map((part) => {
@@ -319,12 +319,19 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
     const touch = () => setCookie(ACTIVITY, signActivity(secret, now()), INACTIVITY_MS / 1000);
     const cookieIdentity = () => verifiedIdentity(secret, saved[IDENTITY], now());
     const clearAll = () => [SESSION, ACTIVITY, IDENTITY, LOGIN, VERIFIER].forEach((name) => setCookie(name, '', 0));
-    const saveSession = async (session, access) => {
+    const saveSession = async (session, access, provisionWorkspace = false) => {
       if (!session?.access_token) return false;
       const { data, error } = await client.auth.getUser(session.access_token);
       if (error || !data.user?.email_confirmed_at) return false;
       const ttl = Math.min(3600, Math.floor(session.expires_at - Date.now() / 1000));
       if (!(ttl > 0) || session.access_token.length > 3500) return false;
+      if (provisionWorkspace && PROJECT === STAGING_PROJECT) {
+        const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
+        if (!key) throw new Error('Workspace provisioning unavailable');
+        const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
+        const { error: workspaceError } = await admin.rpc('myops_ensure_customer_workspace', { p_user_id: data.user.id });
+        if (workspaceError) throw new Error('Workspace provisioning unavailable');
+      }
       setCookie(SESSION, session.access_token, ttl);
       setCookie(IDENTITY, signIdentity(secret, data.user.id, now()), IDENTITY_MAX_MS / 1000);
       // Durable server-side login record. If it cannot be created, sign-in still works but app launch
@@ -472,7 +479,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       if (action === 'verify_signup_otp') {
         if (!validEmail || typeof body.token !== 'string' || !/^\d{6}(?:\d{2})?$/.test(body.token)) return reply(400, { error: 'Enter your email and 6- or 8-digit verification code.' });
         const { data, error } = await client.auth.verifyOtp({ email: body.email, token: body.token, type: 'signup' });
-        if (error || !await saveSession(data?.session, appAccess)) return reply(400, { error: 'Invalid or expired verification code.' });
+        if (error || !await saveSession(data?.session, appAccess, true)) return reply(400, { error: 'Invalid or expired verification code.' });
         return reply(200, { next: '/account' });
       }
       if (action === 'resend_signup_otp') {
@@ -485,7 +492,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       if (action === 'login') {
         if (!validEmail || typeof body.password !== 'string' || body.password.length > 128) return reply(400, { error: 'Invalid email or password.' });
         const { data, error } = await client.auth.signInWithPassword({ email: body.email, password: body.password });
-        if (error || !await saveSession(data?.session, appAccess)) return reply(401, { error: 'Invalid credentials or email not confirmed.' });
+        if (error || !await saveSession(data?.session, appAccess, true)) return reply(401, { error: 'Invalid credentials or email not confirmed.' });
         return reply(200, { next: '/' });
       }
       if (action === 'forgot') {
