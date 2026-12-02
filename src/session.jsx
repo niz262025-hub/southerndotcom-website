@@ -88,7 +88,7 @@ export function AuthNav() {
       <div className="nav-auth">
         <a href="/account" className="btn btn-secondary">My Account</a>
         {session.platformAdmin && <a href="/admin/audit" className="btn btn-secondary">Admin</a>}
-        <button type="button" className="btn btn-primary" disabled={session.logoutBusy} onClick={session.logout}>{session.logoutBusy ? 'Signing out…' : 'Sign out of all applications'}</button>
+        <button type="button" className="btn btn-primary" disabled={session.logoutBusy} onClick={session.logout}>{session.logoutBusy ? 'Logging out…' : 'Log out'}</button>
         {session.logoutError && <p role="alert">{session.logoutError}</p>}
       </div>
     );
