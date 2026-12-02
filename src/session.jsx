@@ -27,7 +27,7 @@ export function SessionProvider({ enabled, children }) {
       if (sequence !== refreshSequence.current) return;
       setState(result.signedIn
         ? { status: 'ready', signedIn: true, email: result.email, products: result.products, lifetime: Boolean(result.lifetime), platformAdmin: result.platformAdmin === true }
-        : SignedOut);
+        : { ...SignedOut, products: result.products ?? null });
     } catch {
       if (sequence === refreshSequence.current) setState(previous => ({ ...previous, status: 'unavailable', products: null }));
     }

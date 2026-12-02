@@ -250,3 +250,15 @@ test('logout failure stays visible and retryable, including after a signed-out p
     assert.equal(dom.window.location.href, 'https://trusted-preview.vercel.app/');
   } finally { await cleanup(); }
 });
+
+test('signed-out visitors see server-controlled Coming Soon states', async () => {
+  const products = Object.fromEntries(['opsp', 'opsfinance', 'opsflow', 'opshr', 'opsrental']
+    .map(slug => [slug, 'coming_soon']));
+  const { cleanup } = await mount(() => Response.json({ ...signedOut, products }));
+  try {
+    for (const slug of Object.keys(products)) {
+      assert.equal(text(`#${slug} .coming-soon-label`), 'Coming Soon');
+      assert.equal(document.querySelector(`#${slug} a, #${slug} button`), null);
+    }
+  } finally { await cleanup(); }
+});
