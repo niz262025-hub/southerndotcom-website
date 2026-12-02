@@ -20,7 +20,7 @@ const PENDING_MAX_MS = 24 * 60 * 60 * 1000;
 const IDENTITY_MAX_MS = 12 * 60 * 60 * 1000;
 export const INACTIVITY_MS = 15 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-import { projectForEnvironment, STAGING_PROJECT } from './project.js';
+import { projectForEnvironment, PRODUCTION_PROJECT, STAGING_PROJECT } from './project.js';
 
 function cookies(req) {
   return Object.fromEntries((req.headers.cookie || '').split(';').map((part) => {
@@ -327,12 +327,16 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       if (error || !data.user?.email_confirmed_at) return false;
       const ttl = Math.min(3600, Math.floor(session.expires_at - Date.now() / 1000));
       if (!(ttl > 0) || session.access_token.length > 3500) return false;
-      if (provisionWorkspace && PROJECT === STAGING_PROJECT) {
+      const productionProvisioning = production && env.MYOPS_ENVIRONMENT === 'production'
+        && PROJECT === PRODUCTION_PROJECT && env.MYOPS_ENABLE_PRODUCTION_WORKSPACE_PROVISIONING === 'true';
+      if (provisionWorkspace && (PROJECT === STAGING_PROJECT || productionProvisioning)) {
         const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
         if (!key) throw new Error('Workspace provisioning unavailable');
         const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
-        const { error: workspaceError } = await admin.rpc('myops_ensure_customer_workspace', { p_user_id: data.user.id });
-        if (workspaceError) throw new Error('Workspace provisioning unavailable');
+        const { data: workspaceResult, error: workspaceError } = await admin.rpc('myops_ensure_customer_workspace', { p_user_id: data.user.id });
+        if (workspaceError || (productionProvisioning && !['created', 'existing'].includes(workspaceResult))) {
+          throw new Error('Workspace provisioning unavailable');
+        }
       }
       setCookie(SESSION, session.access_token, ttl);
       setCookie(IDENTITY, signIdentity(secret, data.user.id, now()), IDENTITY_MAX_MS / 1000);

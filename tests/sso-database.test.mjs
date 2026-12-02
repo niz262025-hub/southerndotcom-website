@@ -83,7 +83,7 @@ test('workspace provisioning rolls back a failed membership insert and retries i
       create schema auth;
       create table auth.users(id uuid primary key default gen_random_uuid(), email text, email_confirmed_at timestamptz);
       create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;`);
-    for (const path of ['migrations/202610160001_myops_identity_foundation.sql', 'proposals/central_customer_workspace.sql']) {
+    for (const path of ['migrations/202610160001_myops_identity_foundation.sql', 'migrations/202612020001_myops_profile_immutability.sql', 'migrations/202612020002_myops_customer_workspace.sql']) {
       await db.exec(readFileSync(new URL(`../supabase/${path}`, import.meta.url), 'utf8'));
     }
     const user = await one("insert into auth.users(email,email_confirmed_at) values('workspace@test.invalid',now()) returning id as value");
