@@ -518,7 +518,9 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         if (typeof body.code !== 'string' || body.code.length > 2048 || !saved[VERIFIER]) return reply(400, { error: 'Invalid or expired link. Start again in this browser.' });
         const { data, error } = await client.auth.exchangeCodeForSession(body.code);
         setCookie(VERIFIER, '', 0);
-        if (error || !await saveSession(data?.session, appAccess)) return reply(400, { error: 'Invalid or expired link. Start again.' });
+        if (error || !await saveSession(data?.session, appAccess, data?.redirectType !== 'recovery')) {
+          return reply(400, { error: 'Invalid or expired link. Start again.' });
+        }
         return reply(200, { next: data.redirectType === 'recovery' ? '/account/update-password' : '/account' });
       }
       if (action === 'logout') {
