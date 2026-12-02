@@ -5,7 +5,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { profileFields, descriptiveProfile } from './profile-fields.js';
 import { changeProfileLogo, decodeLogo, ownedLogoPath, profileLogoUrl } from './profile-logo.js';
-import { createAppAccess } from './app-access.js';
+import { commercialGateApplies, isCommerciallyReleased, commercialCatalog, unreleasedProductStates } from './commercial-availability.js';
+import { createAppAccess, loadCurrentEntitlements, organizationBindingEnabled } from './app-access.js';
 import { createPayments, paymentGateway } from './payments.js';
 import { PRODUCT_SLUGS, hasLifetime, resolveProductStates, isPlatformAdmin } from './entitlements.js';
 
@@ -19,7 +20,7 @@ const PENDING_MAX_MS = 24 * 60 * 60 * 1000;
 const IDENTITY_MAX_MS = 12 * 60 * 60 * 1000;
 export const INACTIVITY_MS = 15 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-import { projectForEnvironment } from './project.js';
+import { projectForEnvironment, PRODUCTION_PROJECT, STAGING_PROJECT } from './project.js';
 
 function cookies(req) {
   return Object.fromEntries((req.headers.cookie || '').split(';').map((part) => {
@@ -206,7 +207,21 @@ export async function runRevocationWorker({ env, headers = {}, body = {}, appAcc
 export { PRODUCT_SLUGS, hasLifetime, resolveProductStates };
 const SLUG = /^[a-z0-9_]{1,32}$/;
 
-async function loadEntitlements(client, userId, now, env = {}) {
+
+async function loadEntitlements(client, userId, now, env = {}, clientFactory = createClient) {
+  const project = projectForEnvironment(env);
+  const stagingKey = env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
+    ? serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, project)
+    : null;
+  if (stagingKey) {
+    // Subscription rows remain private to organization admins. Resolve only the verified user's access server-side.
+    const admin = clientFactory(project, stagingKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    const [products, lifetime] = await Promise.all([
+      loadCurrentEntitlements(admin, userId, now, env),
+      client.from('myops_lifetime_entitlements').select('user_id,scope,status').eq('user_id', userId),
+    ]);
+    return products ? { products, lifetime: hasLifetime(userId, lifetime.error ? [] : lifetime.data || []) } : null;
+  }
   const [catalog, subscriptions, grants, lifetime] = await Promise.all([
     client.from('myops_products').select('slug,launch_status'),
     client.from('myops_subscriptions').select('personal_user_id,organization_id,product_slug,is_complete_bundle,status,current_period_end'),
@@ -221,13 +236,13 @@ async function loadEntitlements(client, userId, now, env = {}) {
   const trialKey=trialAppsForEnvironment(env).length ? serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY,trialProject) : null;
   const trial=trialKey ? await loadEligibleTrial(createClient(trialProject,trialKey,{auth:{persistSession:false,autoRefreshToken:false}}),userId,now,env) : null;
   return {
-    products: resolveProductStates({ userId, catalog: catalog.data || [], subscriptions: subscriptions.data || [], grants: grants.data || [], lifetime: rows, platformAdmin: isPlatformAdmin(userId, env), trial, trialApps:trialAppsForEnvironment(env), now }),
+    products: resolveProductStates({ userId, catalog: commercialCatalog(catalog.data || [], env), subscriptions: subscriptions.data || [], grants: grants.data || [], lifetime: rows, platformAdmin: isPlatformAdmin(userId, env), trial, trialApps:trialAppsForEnvironment(env), now }),
     lifetime: hasLifetime(userId, rows),
   };
 }
 
-async function loadProductStates(client, userId, now, env = {}) {
-  return (await loadEntitlements(client, userId, now, env))?.products ?? null;
+async function loadProductStates(client, userId, now, env, clientFactory) {
+  return (await loadEntitlements(client, userId, now, env, clientFactory))?.products ?? null;
 }
 
 function profileFrom(user) {
@@ -306,12 +321,23 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
     const touch = () => setCookie(ACTIVITY, signActivity(secret, now()), INACTIVITY_MS / 1000);
     const cookieIdentity = () => verifiedIdentity(secret, saved[IDENTITY], now());
     const clearAll = () => [SESSION, ACTIVITY, IDENTITY, LOGIN, VERIFIER].forEach((name) => setCookie(name, '', 0));
-    const saveSession = async (session, access) => {
+    const saveSession = async (session, access, provisionWorkspace = false) => {
       if (!session?.access_token) return false;
       const { data, error } = await client.auth.getUser(session.access_token);
       if (error || !data.user?.email_confirmed_at) return false;
       const ttl = Math.min(3600, Math.floor(session.expires_at - Date.now() / 1000));
       if (!(ttl > 0) || session.access_token.length > 3500) return false;
+      const productionProvisioning = production && env.MYOPS_ENVIRONMENT === 'production'
+        && PROJECT === PRODUCTION_PROJECT && env.MYOPS_ENABLE_PRODUCTION_WORKSPACE_PROVISIONING === 'true';
+      if (provisionWorkspace && (PROJECT === STAGING_PROJECT || productionProvisioning)) {
+        const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
+        if (!key) throw new Error('Workspace provisioning unavailable');
+        const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
+        const { data: workspaceResult, error: workspaceError } = await admin.rpc('myops_ensure_customer_workspace', { p_user_id: data.user.id });
+        if (workspaceError || (productionProvisioning && !['created', 'existing'].includes(workspaceResult))) {
+          throw new Error('Workspace provisioning unavailable');
+        }
+      }
       setCookie(SESSION, session.access_token, ttl);
       setCookie(IDENTITY, signIdentity(secret, data.user.id, now()), IDENTITY_MAX_MS / 1000);
       // Durable server-side login record. If it cannot be created, sign-in still works but app launch
@@ -335,12 +361,12 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       const productionAccountActions = ['register', 'verify_signup_otp', 'resend_signup_otp', 'login', 'forgot', 'callback', 'logout', 'session', 'account', 'reset', 'profile', 'profile-logo', 'founders'];
       if (production && !productionAccountActions.includes(action)
           && !(action === 'admin_audit' && env.MYOPS_ENABLE_PLATFORM_ADMIN === 'true')
-          && !(action === 'launch' && productionAppAccessEnabled)
+          && !(['launch', 'launch-options'].includes(action) && productionAppAccessEnabled)
           && !(['trial_start','trial_status'].includes(action) && trialAppsForEnvironment(env).length)
           && !(action === 'checkout' && productionPaymentsEnabled)) {
         return reply(404, { error: 'This feature is not enabled.' });
       }
-      if (production && !productionPaymentsEnabled && action === 'founders') return reply(200, { available: false });
+      if (commercialGateApplies(env) && action === 'founders') return reply(200, { available: false });
       const validEmail = typeof body.email === 'string' && body.email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email);
       const validPassword = typeof body.password === 'string' && body.password.length >= 12 && body.password.length <= 128;
       const callback = `${origin}/auth/callback`;
@@ -459,7 +485,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       if (action === 'verify_signup_otp') {
         if (!validEmail || typeof body.token !== 'string' || !/^\d{6}(?:\d{2})?$/.test(body.token)) return reply(400, { error: 'Enter your email and 6- or 8-digit verification code.' });
         const { data, error } = await client.auth.verifyOtp({ email: body.email, token: body.token, type: 'signup' });
-        if (error || !await saveSession(data?.session, appAccess)) return reply(400, { error: 'Invalid or expired verification code.' });
+        if (error || !await saveSession(data?.session, appAccess, true)) return reply(400, { error: 'Invalid or expired verification code.' });
         return reply(200, { next: '/account' });
       }
       if (action === 'resend_signup_otp') {
@@ -472,7 +498,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       if (action === 'login') {
         if (!validEmail || typeof body.password !== 'string' || body.password.length > 128) return reply(400, { error: 'Invalid email or password.' });
         const { data, error } = await client.auth.signInWithPassword({ email: body.email, password: body.password });
-        if (error || !await saveSession(data?.session, appAccess)) return reply(401, { error: 'Invalid credentials or email not confirmed.' });
+        if (error || !await saveSession(data?.session, appAccess, true)) return reply(401, { error: 'Invalid credentials or email not confirmed.' });
         return reply(200, { next: '/' });
       }
       if (action === 'forgot') {
@@ -514,7 +540,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         return runRevocationWorker({ env, headers: req.headers, body, appAccess, reply });
       }
       if (action === 'founders') return reply(200, await payments.founders());
-      if (!['account', 'reset', 'profile', 'profile-logo', 'session', 'launch', 'checkout', 'payment_reconcile', 'admin_audit', 'trial_start', 'trial_status'].includes(action)) return reply(400, { error: 'Unknown operation.' });
+      if (!['account', 'reset', 'profile', 'profile-logo', 'session', 'launch', 'launch-options', 'checkout', 'payment_reconcile', 'admin_audit', 'trial_start', 'trial_status'].includes(action)) return reply(400, { error: 'Unknown operation.' });
       let active = saved[SESSION] && activityValid(secret, saved[ACTIVITY], now());
       const { data: identity, error: identityError } = saved[SESSION]
         ? await client.auth.getUser(saved[SESSION]) : { data: {}, error: true };
@@ -540,7 +566,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         // MYOPS session ended (inactivity or expired/invalid token): app access ends with it.
         // A failed revocation stays queued (signed pending marker); it must not turn into repeated errors here.
         await settleRevocation('inactivity', knownUser, cookieIdentity());
-        if (action === 'session') return reply(200, { signedIn: false });
+        if (action === 'session') return reply(200, { signedIn: false, ...unreleasedProductStates(env) });
         return reply(401, expired ? { error: 'Your session ended. Sign in again.', reason: 'inactive' } : { error: 'Sign in to continue.' });
       }
       // Passive probes must not extend the inactivity window.
@@ -551,12 +577,12 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
           // The durable record says this login is over (expired, swept or revoked elsewhere).
           clearAll();
           await settleRevocation('inactivity', identity.user.id);
-          if (action === 'session') return reply(200, { signedIn: false });
+          if (action === 'session') return reply(200, { signedIn: false, ...unreleasedProductStates(env) });
           return reply(401, { error: 'Your session ended. Sign in again.', reason: 'inactive' });
         }
       }
       if (action === 'session') {
-        const entitlements = await loadEntitlements(client, identity.user.id, now(), env);
+        const entitlements = await loadEntitlements(client, identity.user.id, now(), env, clientFactory);
         return reply(200, { signedIn: true, email: identity.user.email, products: entitlements?.products ?? null, lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
       }
       if(action==='trial_start'||action==='trial_status') {
@@ -571,6 +597,17 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         return reply(result.status,result.body);
       }
       if (action === 'checkout') {
+        if (commercialGateApplies(env)) {
+          if (body.plan !== 'single_app_monthly' || typeof body.product !== 'string'
+              || !SLUG.test(body.product) || !isCommerciallyReleased(env, body.product)) {
+            return reply(403, { error: 'This plan or application is not available for purchase.' });
+          }
+          const products = await loadProductStates(client, identity.user.id, now(), env, clientFactory);
+          if (!products) return reply(503, { error: 'Application availability is unavailable. Try again later.' });
+          if (!Object.hasOwn(products, body.product) || products[body.product] === 'coming_soon') {
+            return reply(403, { error: 'This application is not available for purchase.' });
+          }
+        }
         // Eligibility (Individual-only) is decided inside the database from the server-owned
         // profile; user-editable auth metadata is never consulted.
         const result = await payments.checkout({ userId: identity.user.id, plan: body.plan, product: body.product, origin });
@@ -580,15 +617,53 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         const result = await payments.audit({ userId: identity.user.id });
         return reply(result.status, result.body);
       }
+      if (action === 'launch-options') {
+        if (typeof body.product !== 'string' || !SLUG.test(body.product)) return reply(400, { error: 'Unknown product.' });
+        if (PROJECT === STAGING_PROJECT || !organizationBindingEnabled(env, body.product)) {
+          return reply(200, { organizationRequired: false });
+        }
+        const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
+        if (!key) return reply(503, { error: 'Organization selection is unavailable.' });
+        const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
+        const members = await admin.from('myops_memberships').select('organization_id').eq('user_id', identity.user.id).eq('status', 'active');
+        if (members.error) return reply(503, { error: 'Organization selection is unavailable.' });
+        const ids = [...new Set((members.data || []).map(row => row.organization_id).filter(id => typeof id === 'string'))];
+        if (!ids.length) return reply(200, { organizationRequired: true, organizations: [] });
+        const organizations = await admin.from('myops_organizations').select('id,name').in('id', ids);
+        if (organizations.error) return reply(503, { error: 'Organization selection is unavailable.' });
+        return reply(200, { organizationRequired: true, organizations: (organizations.data || []).filter(row => ids.includes(row.id)).map(row => ({ id: row.id, name: row.name })) });
+      }
       if (action === 'launch') {
         if (typeof body.product !== 'string' || !SLUG.test(body.product)) return reply(400, { error: 'Unknown product.' });
-        const products = await loadProductStates(client, identity.user.id, now(), env);
-        if (!products) return reply(503, { error: 'Subscription status is unavailable. Try again later.' });
-        if (!products[body.product]) return reply(400, { error: 'Unknown product.' });
-        if (products[body.product] !== 'active') return reply(403, { error: 'An active subscription is required for this application.' });
+        if (commercialGateApplies(env) && !isCommerciallyReleased(env, body.product)) {
+          return reply(403, { error: 'This application is coming soon.' });
+        }
+        const bound = organizationBindingEnabled(env, body.product);
+        if (!bound) {
+          if (body.organization_id !== undefined) return reply(400, { error: 'Organization launch is unavailable for this application.' });
+          const products = await loadProductStates(client, identity.user.id, now(), env, clientFactory);
+          if (!products) return reply(503, { error: 'Subscription status is unavailable. Try again later.' });
+          if (!products[body.product]) return reply(400, { error: 'Unknown product.' });
+          if (products[body.product] !== 'active') return reply(403, { error: 'An active subscription is required for this application.' });
+        }
         // Tickets bind to a verified, live login-session record; without one, fail closed.
         if (!loginSessionId) return reply(401, { error: 'Sign in again to launch applications.', reason: 'login_required' });
-        const launch = await appAccess.issueTicket({ userId: identity.user.id, product: body.product, loginSessionId });
+        let organizationId = body.organization_id;
+        if (bound && PROJECT === STAGING_PROJECT) {
+          if (organizationId !== undefined) return reply(400, { error: 'Workspace is assigned automatically.' });
+          const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
+          if (!key) return reply(503, { error: 'Workspace is temporarily unavailable.' });
+          const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
+          const { data: memberships, error } = await admin.from('myops_memberships')
+            .select('organization_id,status').eq('user_id', identity.user.id).eq('status', 'active').limit(2);
+          if (error || !Array.isArray(memberships)) return reply(503, { error: 'Workspace is temporarily unavailable.' });
+          if (memberships.length > 1) return reply(409, { error: 'Your workspace needs to be reviewed before launching an application.' });
+          if (memberships[0]?.status !== 'active') return reply(403, { error: 'No active workspace is available.' });
+          organizationId = memberships[0].organization_id;
+        }
+        const launch = await appAccess.issueTicket({ userId: identity.user.id, product: body.product, loginSessionId, ...(bound ? { organizationId } : {}) });
+        if (launch?.status === 400) return reply(400, { error: 'Select a valid organization to launch this application.' });
+        if (launch?.status === 403) return reply(403, { error: 'Application access is not authorized for this organization.' });
         if (launch?.status === 429) return reply(429, { error: 'Please wait before trying again.' });
         if (!launch || launch.status !== 200) return reply(503, { error: 'Secure application launch is unavailable. Try again later.' });
         return reply(200, { next: launch.next });
@@ -634,6 +709,17 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       if (action === 'profile') {
         if (!['personal', 'business'].includes(body.accountType) || typeof body.displayName !== 'string'
             || body.displayName.trim().length < 1 || body.displayName.length > 120) return reply(400, { error: 'Invalid profile.' });
+        const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
+        if (!key) return reply(503, { error: 'Registered account type is unavailable.' });
+        const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
+        const { data: profile, error } = await admin.from('myops_profiles').select('account_type')
+          .eq('user_id', identity.user.id).maybeSingle();
+        if (error || !['personal', 'business'].includes(profile?.account_type)) {
+          return reply(503, { error: 'Registered account type is unavailable.' });
+        }
+        if (body.accountType !== profile.account_type) {
+          return reply(403, { error: 'Registered account type cannot be changed.' });
+        }
         let details;
         try { details = profileFields(body); }
         catch (error) { return reply(400, { error: error.message }); }
@@ -650,7 +736,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         return reply(200, { next: '/account' });
       }
       // Auth metadata is user-editable and descriptive only; it never grants access.
-      const entitlements = await loadEntitlements(client, identity.user.id, now(), env);
+      const entitlements = await loadEntitlements(client, identity.user.id, now(), env, clientFactory);
       const profile = profileFrom(identity.user);
       if (profile && ownedLogoPath(identity.user.user_metadata?.logo_path, identity.user.id)) {
         profile.has_logo = true;
