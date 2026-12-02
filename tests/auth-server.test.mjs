@@ -430,6 +430,7 @@ test('production launch uses the central package entitlement and issues an app-s
     MYOPS_ENABLE_PRODUCTION_AUTH: 'true',
     MYOPS_ENABLE_PRODUCTION_APP_ACCESS: 'true',
     MYOPS_ENVIRONMENT: 'production',
+    MYOPS_COMMERCIAL_APP_SLUGS: 'opsp',
     MYOPS_APP_URL_OPSP: 'https://opsp.example.test/',
   };
   const headers = {
@@ -451,6 +452,17 @@ test('production launch uses the central package entitlement and issues an app-s
   assert.equal(result.code, 200);
   assert.deepEqual(result.data, { next: 'https://opsp.example.test/launch#t=single-use-ticket' });
   assert.deepEqual(issued, { userId: user.id, product: 'opsp', loginSessionId: LOGIN_ID });
+
+  for (const product of ['opsfinance', 'opshr', 'opsrental', 'opsflow', 'opsp']) {
+    issued = undefined;
+    const blocked = await run({ action: 'launch', product }, {
+      env: { ...productionEnv, MYOPS_COMMERCIAL_APP_SLUGS: '' }, headers,
+      client: withData({ subscriptions: [personal({ is_complete_bundle: true, product_slug: null })] }),
+      appAccessFactory,
+    });
+    assert.equal(blocked.code, 403, product);
+    assert.equal(issued, undefined, product);
+  }
 
   const denied = await run({ action: 'launch', product: 'opsp' }, {
     env: productionEnv, headers, client: withData(), appAccessFactory,
