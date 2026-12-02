@@ -1265,3 +1265,24 @@ test('commercial Preview blocks all unreleased launch and checkout requests befo
     assert.equal((await run({ action: 'checkout', plan }, options)).code, 403, plan);
   }
 });
+
+test('duplicate registration responses do not provision a profile or issue a login', async () => {
+  const body = { ...login, action: 'register', ...registrationDetails, accountType: 'personal', displayName: 'Synthetic duplicate' };
+  const key = 'sb_secret_workspace_fixture';
+  const duplicateResponses = [
+    { data: null, error: { code: 'user_already_exists', status: 422 } },
+    { data: { user: { id: user.id, identities: [] } }, error: null },
+  ];
+  for (const duplicate of duplicateResponses) {
+    let writes = 0;
+    const result = await run(body, {
+      env: { MYOPS_SERVICE_ROLE_KEY: key },
+      factory: (_, credential) => credential === key
+        ? { rpc: async () => { writes++; throw new Error('Unexpected duplicate registration write'); } }
+        : mock({ signUp: async () => duplicate }),
+    });
+    assert.equal(result.code, 200, 'avoid disclosing whether the account exists');
+    assert.equal(result.headers['Set-Cookie'], undefined);
+    assert.equal(writes, 0);
+  }
+});
