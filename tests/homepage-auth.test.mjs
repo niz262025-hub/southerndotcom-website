@@ -257,8 +257,8 @@ test('signed-out visitors see server-controlled Coming Soon states', async () =>
   const { cleanup } = await mountHome(() => Response.json({ ...signedOut, products }));
   try {
     for (const slug of Object.keys(products)) {
-      assert.equal(text(`#${slug} .coming-soon-label`), 'Coming Soon');
-      assert.equal(document.querySelector(`#${slug} .product-action a, #${slug} .product-action button`), null);
+      assert.equal(text(`[data-application="${slug}"] .coming-soon-label`), 'Coming Soon');
+      assert.equal(document.querySelector(`[data-application="${slug}"] .product-action a, [data-application="${slug}"] .product-action button`), null);
     }
   } finally { await cleanup(); }
 });
