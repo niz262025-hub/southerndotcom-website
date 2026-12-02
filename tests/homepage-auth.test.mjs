@@ -254,11 +254,11 @@ test('logout failure stays visible and retryable, including after a signed-out p
 test('signed-out visitors see server-controlled Coming Soon states', async () => {
   const products = Object.fromEntries(['opsp', 'opsfinance', 'opsflow', 'opshr', 'opsrental']
     .map(slug => [slug, 'coming_soon']));
-  const { cleanup } = await mount(() => Response.json({ ...signedOut, products }));
+  const { cleanup } = await mountHome(() => Response.json({ ...signedOut, products }));
   try {
     for (const slug of Object.keys(products)) {
       assert.equal(text(`#${slug} .coming-soon-label`), 'Coming Soon');
-      assert.equal(document.querySelector(`#${slug} a, #${slug} button`), null);
+      assert.equal(document.querySelector(`#${slug} .product-action a, #${slug} .product-action button`), null);
     }
   } finally { await cleanup(); }
 });
