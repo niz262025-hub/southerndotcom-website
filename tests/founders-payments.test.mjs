@@ -441,25 +441,18 @@ test('live bill and callback use live credentials with independent confirmation 
   assert.equal(verified.requests.length, before);
   assert.equal((await hook(callbackFields(order), { ledgerState: state, transport: verified.transport, extraEnv: liveEnv })).code, 400);
 });
-test('production auth checkout is gated and passes only live configuration to payment transport', async () => {
-  const state = ledger(); const original = state.client.rpc;
-  state.client.rpc = async (name, args) => {
-    const result = await original(name, args);
-    if (name === 'myops_create_payment') {
-      result.data.gateway = 'toyyibpay_live';
-      state.payments.get(result.data.order_ref).gateway = 'toyyibpay_live';
-    }
-    return result;
-  };
+test('production checkout blocks unreleased applications and ecosystem plans before payment', async () => {
+  const state = ledger();
   const headers = { host: 'www.myops.com.my', origin: 'https://www.myops.com.my' };
-  const extraEnv = { ...liveEnv, MYOPS_ENABLE_PRODUCTION_AUTH: 'true' };
+  const extraEnv = { ...liveEnv, MYOPS_ENABLE_PRODUCTION_AUTH: 'true', MYOPS_COMMERCIAL_APP_SLUGS: 'opsfinance' };
   const g = gateway();
-  assert.equal((await authRun({ action: 'checkout', plan: 'founders_lifetime' }, { headers, ledgerState: state,
-    transport: g.transport, extraEnv: { ...extraEnv, MYOPS_ENABLE_LIVE_PAYMENTS: '' } })).code, 404);
+  const options = { headers, ledgerState: state, transport: g.transport, extraEnv };
+  assert.equal((await authRun({ action: 'checkout', plan: 'founders_lifetime' }, {
+    ...options, extraEnv: { ...extraEnv, MYOPS_ENABLE_LIVE_PAYMENTS: '' },
+  })).code, 404);
+  assert.equal((await authRun({ action: 'checkout', plan: 'founders_lifetime' }, options)).code, 403);
+  assert.equal((await authRun({ action: 'checkout', plan: 'single_app_monthly', product: 'opshr' }, options)).code, 403);
   assert.equal(g.requests.length, 0);
-  const result = await authRun({ action: 'checkout', plan: 'founders_lifetime' }, { headers, ledgerState: state, transport: g.transport, extraEnv });
-  assert.equal(result.code, 200);
-  assert.equal(result.data.next, 'https://toyyibpay.com/abc123XY');
-  assert.equal(g.requests[0].body.userSecretKey, liveEnv.TOYYIBPAY_LIVE_SECRET_KEY);
-  assert.equal((await authRun({ action: 'founders' }, { headers, ledgerState: state, extraEnv })).data.capacity, 100);
+  assert.equal(state.payments.size, 0);
+  assert.equal((await authRun({ action: 'founders' }, options)).data.available, false);
 });

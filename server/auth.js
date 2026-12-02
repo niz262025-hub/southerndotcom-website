@@ -206,6 +206,10 @@ export async function runRevocationWorker({ env, headers = {}, body = {}, appAcc
 export { PRODUCT_SLUGS, hasLifetime, resolveProductStates };
 const SLUG = /^[a-z0-9_]{1,32}$/;
 
+function isCommerciallyReleased(env, product) {
+  return (env.MYOPS_COMMERCIAL_APP_SLUGS ?? '').split(',').some(slug => slug.trim() === product);
+}
+
 async function loadEntitlements(client, userId, now, env = {}, clientFactory = createClient) {
   const project = projectForEnvironment(env);
   const stagingKey = env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
@@ -234,7 +238,9 @@ async function loadEntitlements(client, userId, now, env = {}, clientFactory = c
   const trialKey=trialAppsForEnvironment(env).length ? serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY,trialProject) : null;
   const trial=trialKey ? await loadEligibleTrial(createClient(trialProject,trialKey,{auth:{persistSession:false,autoRefreshToken:false}}),userId,now,env) : null;
   return {
-    products: resolveProductStates({ userId, catalog: catalog.data || [], subscriptions: subscriptions.data || [], grants: grants.data || [], lifetime: rows, platformAdmin: isPlatformAdmin(userId, env), trial, trialApps:trialAppsForEnvironment(env), now }),
+    products: resolveProductStates({ userId, catalog: (catalog.data || []).map(product => env.VERCEL_ENV === 'production' && !isCommerciallyReleased(env, product.slug)
+      ? { ...product, launch_status: 'coming_soon' }
+      : product), subscriptions: subscriptions.data || [], grants: grants.data || [], lifetime: rows, platformAdmin: isPlatformAdmin(userId, env), trial, trialApps:trialAppsForEnvironment(env), now }),
     lifetime: hasLifetime(userId, rows),
   };
 }
@@ -360,7 +366,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
           && !(action === 'checkout' && productionPaymentsEnabled)) {
         return reply(404, { error: 'This feature is not enabled.' });
       }
-      if (production && !productionPaymentsEnabled && action === 'founders') return reply(200, { available: false });
+      if (production && action === 'founders') return reply(200, { available: false });
       const validEmail = typeof body.email === 'string' && body.email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email);
       const validPassword = typeof body.password === 'string' && body.password.length >= 12 && body.password.length <= 128;
       const callback = `${origin}/auth/callback`;
@@ -591,6 +597,17 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         return reply(result.status,result.body);
       }
       if (action === 'checkout') {
+        if (production) {
+          if (body.plan !== 'single_app_monthly' || typeof body.product !== 'string'
+              || !SLUG.test(body.product) || !isCommerciallyReleased(env, body.product)) {
+            return reply(403, { error: 'This plan or application is not available for purchase.' });
+          }
+          const products = await loadProductStates(client, identity.user.id, now(), env, clientFactory);
+          if (!products) return reply(503, { error: 'Application availability is unavailable. Try again later.' });
+          if (!Object.hasOwn(products, body.product) || products[body.product] === 'coming_soon') {
+            return reply(403, { error: 'This application is not available for purchase.' });
+          }
+        }
         // Eligibility (Individual-only) is decided inside the database from the server-owned
         // profile; user-editable auth metadata is never consulted.
         const result = await payments.checkout({ userId: identity.user.id, plan: body.plan, product: body.product, origin });
@@ -618,6 +635,9 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       if (action === 'launch') {
         if (typeof body.product !== 'string' || !SLUG.test(body.product)) return reply(400, { error: 'Unknown product.' });
+        if (production && !isCommerciallyReleased(env, body.product)) {
+          return reply(403, { error: 'This application is coming soon.' });
+        }
         const bound = organizationBindingEnabled(env, body.product);
         if (!bound) {
           if (body.organization_id !== undefined) return reply(400, { error: 'Organization launch is unavailable for this application.' });
