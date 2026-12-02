@@ -597,6 +597,9 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         return reply(result.status,result.body);
       }
       if (action === 'checkout') {
+        if (production && env.MYOPS_ENABLE_COMMERCIAL_CHECKOUT !== 'true') {
+          return reply(403, { error: 'Paid checkout is not available yet.' });
+        }
         if (commercialGateApplies(env)) {
           if (body.plan !== 'single_app_monthly' || typeof body.product !== 'string'
               || !SLUG.test(body.product) || !isCommerciallyReleased(env, body.product)) {
