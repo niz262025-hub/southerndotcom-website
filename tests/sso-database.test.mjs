@@ -74,3 +74,33 @@ test('SSO SQL replay, ticket audience/replay, session revocation and client ACLs
     await db.close();
   }
 });
+
+test('workspace provisioning rolls back a failed membership insert and retries idempotently', async () => {
+  const db = new PGlite({ extensions: { pgcrypto } });
+  const one = async (query, values = []) => (await db.query(query, values)).rows[0].value;
+  try {
+    await db.exec(`create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+      create schema auth;
+      create table auth.users(id uuid primary key default gen_random_uuid(), email text, email_confirmed_at timestamptz);
+      create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;`);
+    for (const path of ['migrations/202610160001_myops_identity_foundation.sql', 'proposals/central_customer_workspace.sql']) {
+      await db.exec(readFileSync(new URL(`../supabase/${path}`, import.meta.url), 'utf8'));
+    }
+    const user = await one("insert into auth.users(email,email_confirmed_at) values('workspace@test.invalid',now()) returning id as value");
+    await db.query("insert into public.myops_profiles(user_id,display_name,account_type) values($1,'Synthetic workspace','business')", [user]);
+    const provision = () => one('select public.myops_ensure_customer_workspace($1) as value', [user]);
+    const countOrganizations = () => one('select count(*)::int as value from public.myops_organizations where owner_user_id=$1', [user]);
+    const countMemberships = () => one('select count(*)::int as value from public.myops_memberships where user_id=$1', [user]);
+    await db.exec('alter table public.myops_memberships add constraint fixture_reject_membership check (false)');
+    await assert.rejects(provision, /fixture_reject_membership/);
+    assert.equal(await countOrganizations(), 0);
+    assert.equal(await countMemberships(), 0);
+    await db.exec('alter table public.myops_memberships drop constraint fixture_reject_membership');
+    assert.equal(await provision(), 'created');
+    assert.equal(await provision(), 'existing');
+    assert.equal(await countOrganizations(), 1);
+    assert.equal(await countMemberships(), 1);
+  } finally {
+    await db.close();
+  }
+});
