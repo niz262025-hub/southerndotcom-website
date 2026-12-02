@@ -1142,6 +1142,26 @@ test('organization launch options include only active memberships of verified id
   assert.deepEqual((await run({ action: 'launch-options', product: 'opsfinance' }, options)).data, { organizationRequired: false });
 });
 
+test('rejected or expired staging TAC cannot provision a workspace or issue a session', async () => {
+  const key = 'sb_secret_workspace_fixture';
+  for (const code of ['otp_expired', 'invalid_grant']) {
+    const client = mock({ verifyOtp: async () => ({ data: null, error: { code } }) });
+    const response = await run({ action: 'verify_signup_otp', email: user.email, token: '123456' }, {
+      env: {
+        MYOPS_ENVIRONMENT: 'staging',
+        MYOPS_USE_ISOLATED_STAGING: 'true',
+        VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co',
+        MYOPS_SERVICE_ROLE_KEY: key,
+      },
+      factory: (_, credential) => credential === key
+        ? { rpc: async () => assert.fail('Rejected TAC must not provision a workspace') } : client,
+      appAccessFactory: () => ({ startLogin: async () => assert.fail('Rejected TAC must not start a session') }),
+    });
+    assert.equal(response.code, 400);
+    assert.equal(response.headers['Set-Cookie'], undefined);
+  }
+});
+
 test('verified staging TAC and login provision the workspace for the verified user', async () => {
   const calls = [];
   const key = 'sb_secret_workspace_fixture';
