@@ -5,6 +5,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { profileFields, descriptiveProfile } from './profile-fields.js';
 import { changeProfileLogo, decodeLogo, ownedLogoPath, profileLogoUrl } from './profile-logo.js';
+import { commercialGateApplies, isCommerciallyReleased, commercialCatalog, unreleasedProductStates } from './commercial-availability.js';
 import { createAppAccess, loadCurrentEntitlements, organizationBindingEnabled } from './app-access.js';
 import { createPayments, paymentGateway } from './payments.js';
 import { PRODUCT_SLUGS, hasLifetime, resolveProductStates, isPlatformAdmin } from './entitlements.js';
@@ -206,9 +207,6 @@ export async function runRevocationWorker({ env, headers = {}, body = {}, appAcc
 export { PRODUCT_SLUGS, hasLifetime, resolveProductStates };
 const SLUG = /^[a-z0-9_]{1,32}$/;
 
-function isCommerciallyReleased(env, product) {
-  return (env.MYOPS_COMMERCIAL_APP_SLUGS ?? '').split(',').some(slug => slug.trim() === product);
-}
 
 async function loadEntitlements(client, userId, now, env = {}, clientFactory = createClient) {
   const project = projectForEnvironment(env);
@@ -238,9 +236,7 @@ async function loadEntitlements(client, userId, now, env = {}, clientFactory = c
   const trialKey=trialAppsForEnvironment(env).length ? serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY,trialProject) : null;
   const trial=trialKey ? await loadEligibleTrial(createClient(trialProject,trialKey,{auth:{persistSession:false,autoRefreshToken:false}}),userId,now,env) : null;
   return {
-    products: resolveProductStates({ userId, catalog: (catalog.data || []).map(product => env.VERCEL_ENV === 'production' && !isCommerciallyReleased(env, product.slug)
-      ? { ...product, launch_status: 'coming_soon' }
-      : product), subscriptions: subscriptions.data || [], grants: grants.data || [], lifetime: rows, platformAdmin: isPlatformAdmin(userId, env), trial, trialApps:trialAppsForEnvironment(env), now }),
+    products: resolveProductStates({ userId, catalog: commercialCatalog(catalog.data || [], env), subscriptions: subscriptions.data || [], grants: grants.data || [], lifetime: rows, platformAdmin: isPlatformAdmin(userId, env), trial, trialApps:trialAppsForEnvironment(env), now }),
     lifetime: hasLifetime(userId, rows),
   };
 }
@@ -366,7 +362,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
           && !(action === 'checkout' && productionPaymentsEnabled)) {
         return reply(404, { error: 'This feature is not enabled.' });
       }
-      if (production && action === 'founders') return reply(200, { available: false });
+      if (commercialGateApplies(env) && action === 'founders') return reply(200, { available: false });
       const validEmail = typeof body.email === 'string' && body.email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email);
       const validPassword = typeof body.password === 'string' && body.password.length >= 12 && body.password.length <= 128;
       const callback = `${origin}/auth/callback`;
@@ -566,7 +562,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         // MYOPS session ended (inactivity or expired/invalid token): app access ends with it.
         // A failed revocation stays queued (signed pending marker); it must not turn into repeated errors here.
         await settleRevocation('inactivity', knownUser, cookieIdentity());
-        if (action === 'session') return reply(200, { signedIn: false });
+        if (action === 'session') return reply(200, { signedIn: false, ...unreleasedProductStates(env) });
         return reply(401, expired ? { error: 'Your session ended. Sign in again.', reason: 'inactive' } : { error: 'Sign in to continue.' });
       }
       // Passive probes must not extend the inactivity window.
@@ -577,7 +573,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
           // The durable record says this login is over (expired, swept or revoked elsewhere).
           clearAll();
           await settleRevocation('inactivity', identity.user.id);
-          if (action === 'session') return reply(200, { signedIn: false });
+          if (action === 'session') return reply(200, { signedIn: false, ...unreleasedProductStates(env) });
           return reply(401, { error: 'Your session ended. Sign in again.', reason: 'inactive' });
         }
       }
@@ -597,7 +593,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         return reply(result.status,result.body);
       }
       if (action === 'checkout') {
-        if (production) {
+        if (commercialGateApplies(env)) {
           if (body.plan !== 'single_app_monthly' || typeof body.product !== 'string'
               || !SLUG.test(body.product) || !isCommerciallyReleased(env, body.product)) {
             return reply(403, { error: 'This plan or application is not available for purchase.' });
@@ -635,7 +631,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       if (action === 'launch') {
         if (typeof body.product !== 'string' || !SLUG.test(body.product)) return reply(400, { error: 'Unknown product.' });
-        if (production && !isCommerciallyReleased(env, body.product)) {
+        if (commercialGateApplies(env) && !isCommerciallyReleased(env, body.product)) {
           return reply(403, { error: 'This application is coming soon.' });
         }
         const bound = organizationBindingEnabled(env, body.product);

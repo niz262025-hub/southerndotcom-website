@@ -1,3 +1,4 @@
+import { commercialCatalog, commercialGateApplies, isCommerciallyReleased } from './commercial-availability.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
 import { consumeVerifiedTrialQuota } from './trial-quota.js';
 import { loadAppProfile } from './app-profile.js';
@@ -126,7 +127,7 @@ async function loadEntitlementSnapshot(client, userId, now, env = {}) {
   const trial = await loadEligibleTrial(client,userId,now,env);
   const inputs = {
     userId,
-    catalog: catalog.data || [],
+    catalog: commercialCatalog(catalog.data || [], env),
     subscriptions,
     grants: grants.data || [],
     lifetime: lifetime.data || [],
@@ -164,7 +165,7 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
   if ([catalog, membership, subscriptions, grants].some(result => result.error)) return null;
   if (!membership.data?.some(row => row.organization_id === organizationId)) return false;
   const paid = resolveProductStates({
-    userId, catalog: catalog.data || [],
+    userId, catalog: commercialCatalog(catalog.data || [], env),
     subscriptions: (subscriptions.data || []).filter(row => row.organization_id === organizationId && !row.personal_user_id),
     grants: (grants.data || []).filter(row => row.organization_id === organizationId),
     now,
@@ -227,6 +228,7 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
   }
 
   async function issueTicket({ userId, product, loginSessionId, organizationId }) {
+    if (commercialGateApplies(env) && !isCommerciallyReleased(env, product)) return { status: 403 };
     const bound = organizationBindingEnabled(env, product);
     if (bound ? typeof organizationId !== 'string' || !SESSION_ID.test(organizationId) : organizationId !== undefined) return { status: 400 };
     if (bound) organizationId = organizationId.toLowerCase();

@@ -110,7 +110,7 @@ export function ProductAction({ product, arrow = false }) {
   if (!session.enabled) return product.slug === 'opsrental' ? <div className="product-action"><a className="btn btn-secondary" href="/login">Subscribe</a></div> : null;
   if (session.status === 'unavailable') return arrow ? <a className="card-link" href="/login" aria-label={`Subscribe to ${product.slug}`}><span aria-hidden="true">→</span></a> : <div className="product-action"><a className="btn btn-secondary" href="/login">Subscribe</a></div>;
 
-  const state = session.signedIn ? session.products?.[product.slug] : 'none';
+  const state = session.products?.[product.slug] ?? (session.signedIn ? undefined : 'none');
   async function open() {
     if (busy) return;
     setBusy(true); setMessage('');
@@ -121,7 +121,7 @@ export function ProductAction({ product, arrow = false }) {
       if (error.status === 401) session.refresh(false);
     } finally { setBusy(false); }
   }
-  if (state === 'coming_soon') return product.slug === 'opsrental' ? <div className="product-action"><a className="btn btn-secondary" href="/#founders" onClick={jumpToFounders}>Subscribe</a></div> : <span className="coming-soon-label">Coming Soon</span>;
+  if (state === 'coming_soon') return <span className="coming-soon-label">Coming Soon</span>;
   if (state === 'active') {
     if (arrow) return (
       <div className="product-action">
