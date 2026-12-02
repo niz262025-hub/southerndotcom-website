@@ -1218,3 +1218,30 @@ test('isolated staging launch uses the sole active workspace and rejects conflic
   assert.equal((await run({ action: 'launch', product: 'opsp' }, options)).code, 403);
   assert.equal(issued.length, products.length);
 });
+
+test('commercial Preview blocks all unreleased launch and checkout requests before side effects', async () => {
+  const options = {
+    env: {
+      MYOPS_ENVIRONMENT: 'staging',
+      MYOPS_USE_ISOLATED_STAGING: 'true',
+      VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co',
+      MYOPS_ENFORCE_COMMERCIAL_PREVIEW: 'true',
+      MYOPS_COMMERCIAL_APP_SLUGS: '',
+    },
+    headers: { cookie: signedIn() },
+    client: withData({ subscriptions: [personal({ is_complete_bundle: true, product_slug: null })] }),
+    appAccessFactory: () => ({ issueTicket: async () => assert.fail('Unexpected ticket issuance') }),
+    transport: async () => assert.fail('Unexpected payment provider request'),
+  };
+  for (const product of ['opsfinance', 'opshr', 'opsrental', 'opsflow', 'opsp']) {
+    const launch = await run({ action: 'launch', product }, options);
+    assert.equal(launch.code, 403, product);
+    assert.equal(launch.data.next, undefined);
+    const checkout = await run({ action: 'checkout', plan: 'single_app_monthly', product }, options);
+    assert.equal(checkout.code, 403, product);
+    assert.equal(checkout.data.next, undefined);
+  }
+  for (const plan of ['founders_lifetime', 'duo_monthly', 'triple_monthly', 'all_apps_monthly']) {
+    assert.equal((await run({ action: 'checkout', plan }, options)).code, 403, plan);
+  }
+});
