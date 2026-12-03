@@ -1,7 +1,7 @@
 import { trialAction } from './trial-activation.js';
 import { serverServiceKey } from './service-key.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { profileFields, descriptiveProfile } from './profile-fields.js';
 import { changeProfileLogo, decodeLogo, ownedLogoPath, profileLogoUrl } from './profile-logo.js';
@@ -11,6 +11,25 @@ import { createPayments, paymentGateway } from './payments.js';
 import { PRODUCT_SLUGS, hasLifetime, resolveProductStates, isPlatformAdmin } from './entitlements.js';
 
 const SESSION = '__Host-myops-access';
+const REFRESH = '__Host-myops-refresh';
+const REFRESH_LEAD_SECONDS = 120;
+
+function sealRefresh(secret, loginId, expires, token) {
+  const body = `${loginId}.${expires}.${Buffer.from(token).toString('base64url')}`;
+  return `${body}.${createHmac('sha256', secret).update('web-refresh:' + body).digest('base64url')}`;
+}
+
+function readRefresh(secret, value, loginId) {
+  if (typeof value !== 'string' || value.length > 3000) return null;
+  const [id, expires, encoded, signature, extra] = value.split('.');
+  if (extra !== undefined || id !== loginId || !/^\d{1,12}$/.test(expires || '')
+      || !/^[\w-]+$/.test(encoded || '') || !signature) return null;
+  const token = Buffer.from(encoded, 'base64url').toString();
+  const expected = Buffer.from(sealRefresh(secret, id, Number(expires), token));
+  const actual = Buffer.from(value);
+  return expected.length === actual.length && timingSafeEqual(expected, actual)
+    ? { token, expires: Number(expires) } : null;
+}
 const VERIFIER = '__Host-myops-pkce';
 const ACTIVITY = '__Host-myops-activity';
 const IDENTITY = '__Host-myops-identity';
@@ -302,7 +321,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
     };
     const memory = {};
     // SDK requires persistSession for custom verifier storage. Sessions stay request-local;
-    // only the verifier crosses requests. Refresh tokens are never persisted or returned.
+    // The verifier crosses requests separately from the protected browser refresh cookie.
     const storage = {
       getItem: (key) => key.endsWith('-code-verifier') ? saved[VERIFIER] || null : memory[key] || null,
       setItem: (key, value) => {
@@ -320,7 +339,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
     });
     const touch = () => setCookie(ACTIVITY, signActivity(secret, now()), INACTIVITY_MS / 1000);
     const cookieIdentity = () => verifiedIdentity(secret, saved[IDENTITY], now());
-    const clearAll = () => [SESSION, ACTIVITY, IDENTITY, LOGIN, VERIFIER].forEach((name) => setCookie(name, '', 0));
+    const clearAll = () => [SESSION, REFRESH, ACTIVITY, IDENTITY, LOGIN, VERIFIER].forEach((name) => setCookie(name, '', 0));
     const saveSession = async (session, access, provisionWorkspace = false) => {
       if (!session?.access_token) return false;
       const { data, error } = await client.auth.getUser(session.access_token);
@@ -345,6 +364,11 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       const loginSessionId = await access.startLogin(data.user.id);
       if (loginSessionId) setCookie(LOGIN, signLogin(secret, data.user.id, loginSessionId, now()), IDENTITY_MAX_MS / 1000);
       else setCookie(LOGIN, '', 0);
+      if (loginSessionId && typeof session.refresh_token === 'string' && session.refresh_token.length < 2000) {
+        setCookie(REFRESH, sealRefresh(secret, loginSessionId, session.expires_at, session.refresh_token), ttl);
+      } else {
+        setCookie(REFRESH, '', 0);
+      }
       touch();
       return true;
     };
@@ -584,6 +608,43 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         }
       }
       if (action === 'session') {
+        const refresh = loginSessionId && readRefresh(secret, saved[REFRESH], loginSessionId);
+        const remaining = refresh ? refresh.expires - Math.floor(Date.now() / 1000) : 0;
+        if (refresh && remaining > 0 && remaining <= REFRESH_LEAD_SECONDS) {
+          const live = await appAccess.loginLive(identity.user.id, loginSessionId);
+          if (live === false) return reply(401, { error: 'Your session ended. Sign in again.' });
+          const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
+          if (live !== true || !key) return reply(503, { error: 'Session validation is temporarily unavailable.' });
+          const admin = clientFactory(PROJECT, key, { auth: { persistSession: false, autoRefreshToken: false } });
+          // Each valid token generation can attempt rotation once. Losing requests keep
+          // their existing access token and cannot overwrite the rotated browser cookies.
+          const claim = await admin.rpc('myops_check_app_rate_limit', {
+            p_key_hash: createHash('sha256').update('central-web-refresh:' + loginSessionId + ':' + refresh.token).digest('hex'),
+            p_limit: 1,
+            p_window_seconds: 300,
+          });
+          if (claim.error) return reply(503, { error: 'Session renewal is temporarily unavailable.' });
+          if (claim.data === true) {
+            const renewalClient = clientFactory(PROJECT, env.VITE_SUPABASE_PUBLISHABLE_KEY, {
+              auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+            });
+            const renewed = await renewalClient.auth.refreshSession({ refresh_token: refresh.token });
+            const next = renewed.data?.session;
+            const ttl = Math.min(3600, Math.floor((next?.expires_at ?? 0) - Date.now() / 1000));
+            if (renewed.error || !next?.access_token || next.access_token.length > 3500 ||
+                !next.refresh_token || next.refresh_token.length >= 2000 || ttl <= 0) {
+              return reply(503, { error: 'Session renewal failed. Sign in again if your session expires.' });
+            }
+            const verified = await renewalClient.auth.getUser(next.access_token);
+            if (verified.error || verified.data?.user?.id !== identity.user.id ||
+                !verified.data.user.email_confirmed_at ||
+                await appAccess.loginLive(identity.user.id, loginSessionId) !== true) {
+              return reply(401, { error: 'Your session ended. Sign in again.' });
+            }
+            setCookie(SESSION, next.access_token, ttl);
+            setCookie(REFRESH, sealRefresh(secret, loginSessionId, next.expires_at, next.refresh_token), ttl);
+          }
+        }
         const entitlements = await loadEntitlements(client, identity.user.id, now(), env, clientFactory);
         return reply(200, { signedIn: true, email: identity.user.email, products: entitlements?.products ?? null, lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
       }
