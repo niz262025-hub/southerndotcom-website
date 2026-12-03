@@ -1286,3 +1286,57 @@ test('duplicate registration responses do not provision a profile or issue a log
     assert.equal(writes, 0);
   }
 });
+
+test('Central refresh rotates once across concurrent passive probes without extending activity', async () => {
+  let claimed = false;
+  let renewals = 0;
+  let live = true;
+  let tokenValid = true;
+  const initial = { ...session, expires_at: Math.floor(Date.now() / 1000) + 75, refresh_token: 'refresh-first' };
+  const upstream = mock({
+    signInWithPassword: async () => ({ data: { session: initial } }),
+    getUser: async () => tokenValid ? { data: { user } } : { data: {}, error: { status: 401 } },
+    refreshSession: async ({ refresh_token }) => {
+      assert.equal(refresh_token, initial.refresh_token);
+      renewals += 1;
+      return { data: { session: { ...session, access_token: 'renewed-access', refresh_token: 'refresh-next' } } };
+    },
+  });
+  upstream.rpc = async (name, args) => {
+    assert.equal(name, 'myops_check_app_rate_limit');
+    assert.equal(args.p_limit, 1);
+    assert.match(args.p_key_hash, /^[0-9a-f]{64}$/);
+    const acquired = !claimed;
+    claimed = true;
+    return { data: acquired };
+  };
+  const options = {
+    client: upstream,
+    env: { MYOPS_SERVICE_ROLE_KEY: 'sb_secret_test' },
+    appAccessFactory: () => ({
+      loginLive: async () => live,
+      touchLogin: async () => assert.fail('passive refresh must not record activity'),
+      revokeUserSessions: async () => true,
+    }),
+  };
+  const loginResult = await run(login, options);
+  const cookies = loginResult.headers['Set-Cookie'];
+  assert.ok(cookies.some(cookie => /^__Host-myops-refresh=.*; Path=\/; HttpOnly; Secure; SameSite=Lax/.test(cookie)));
+  const input = { ...options, headers: { cookie: cookies.map(cookie => cookie.split(';')[0]).join('; ') } };
+  const passive = { action: 'session', activity: false };
+  live = false;
+  assert.equal((await run(passive, input)).code, 401);
+  assert.equal(renewals, 0);
+  live = true;
+  tokenValid = false;
+  assert.equal((await run(passive, input)).data.signedIn, false);
+  assert.equal(renewals, 0);
+  tokenValid = true;
+  const results = await Promise.all([run(passive, input), run(passive, input)]);
+  assert.equal(renewals, 1);
+  assert.ok(results.every(result => result.code === 200 && result.data.signedIn && !JSON.stringify(result.data).includes('refresh-')));
+  const rotated = results.filter(result => result.headers['Set-Cookie']);
+  assert.equal(rotated.length, 1);
+  assert.ok(rotated[0].headers['Set-Cookie'].some(cookie => cookie.startsWith('__Host-myops-access=renewed-access;')));
+  assert.ok(rotated[0].headers['Set-Cookie'].every(cookie => !cookie.startsWith('__Host-myops-activity=')));
+});
