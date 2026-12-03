@@ -1,4 +1,5 @@
 import { commercialCatalog, commercialGateApplies, isCommerciallyReleased } from './commercial-availability.js';
+import { financeUatEntitled, financeUatGrantActive, financeUatPreview } from './finance-scoped-uat.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
 import { consumeVerifiedTrialQuota } from './trial-quota.js';
 import { loadAppProfile } from './app-profile.js';
@@ -155,7 +156,7 @@ export function organizationBindingEnabled(env, product) {
 async function loadOrganizationEntitlement(client, userId, organizationId, product, now, env) {
   const [catalog, membership, subscriptions, grants] = await Promise.all([
     client.from('myops_products').select('slug,launch_status').eq('slug', product),
-    client.from('myops_memberships').select('organization_id').eq('user_id', userId)
+    client.from('myops_memberships').select('organization_id,role').eq('user_id', userId)
       .eq('organization_id', organizationId).eq('status', 'active'),
     client.from('myops_subscriptions').select('organization_id,personal_user_id,product_slug,is_complete_bundle,status,current_period_end')
       .eq('organization_id', organizationId),
@@ -164,6 +165,16 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
   ]);
   if ([catalog, membership, subscriptions, grants].some(result => result.error)) return null;
   if (!membership.data?.some(row => row.organization_id === organizationId)) return false;
+  if (product === 'opsfinance' && financeUatPreview(env)) {
+    const scope = { userId, organizationId, product, now };
+    if (!financeUatGrantActive(env, scope)) return false;
+    const profile = await client.from('myops_profiles').select('account_type').eq('user_id', userId).maybeSingle();
+    if (profile.error) return null;
+    return financeUatEntitled(env, scope, {
+      catalog: catalog.data ?? [], membership: membership.data ?? [],
+      grants: grants.data ?? [], profile: profile.data,
+    }) ? { access_mode: 'paid' } : false;
+  }
   const paid = resolveProductStates({
     userId, catalog: commercialCatalog(catalog.data || [], env),
     subscriptions: (subscriptions.data || []).filter(row => row.organization_id === organizationId && !row.personal_user_id),
@@ -228,8 +239,9 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
   }
 
   async function issueTicket({ userId, product, loginSessionId, organizationId }) {
-    if (commercialGateApplies(env) && !isCommerciallyReleased(env, product)) return { status: 403 };
     const bound = organizationBindingEnabled(env, product);
+    const financeUat = bound && product === 'opsfinance' && financeUatPreview(env);
+    if (commercialGateApplies(env) && !isCommerciallyReleased(env, product) && !financeUat) return { status: 403 };
     if (bound ? typeof organizationId !== 'string' || !SESSION_ID.test(organizationId) : organizationId !== undefined) return { status: 400 };
     if (bound) organizationId = organizationId.toLowerCase();
     if (!configured(env) || !PRODUCT.test(product) || !USER_ID.test(String(loginSessionId))) return null;

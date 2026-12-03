@@ -6,6 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { profileFields, descriptiveProfile } from './profile-fields.js';
 import { changeProfileLogo, decodeLogo, ownedLogoPath, profileLogoUrl } from './profile-logo.js';
 import { commercialGateApplies, isCommerciallyReleased, commercialCatalog, unreleasedProductStates } from './commercial-availability.js';
+import { financeUatPreview } from './finance-scoped-uat.js';
 import { createAppAccess, loadCurrentEntitlements, organizationBindingEnabled } from './app-access.js';
 import { createPayments, paymentGateway } from './payments.js';
 import { PRODUCT_SLUGS, hasLifetime, resolveProductStates, isPlatformAdmin } from './entitlements.js';
@@ -701,7 +702,8 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       if (action === 'launch') {
         if (typeof body.product !== 'string' || !SLUG.test(body.product)) return reply(400, { error: 'Unknown product.' });
-        if (commercialGateApplies(env) && !isCommerciallyReleased(env, body.product)) {
+        if (commercialGateApplies(env) && !isCommerciallyReleased(env, body.product)
+            && !(body.product === 'opsfinance' && financeUatPreview(env) && organizationBindingEnabled(env, body.product))) {
           return reply(403, { error: 'This application is coming soon.' });
         }
         const bound = organizationBindingEnabled(env, body.product);
