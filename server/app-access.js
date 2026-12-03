@@ -152,6 +152,22 @@ export function organizationBindingEnabled(env, product) {
     && (env.MYOPS_ORGANIZATION_BOUND_PRODUCTS || '').split(',').map(value => value.trim()).includes(product);
 }
 
+export function opsRentalUatEligible(env, { userId, organizationId, product, now }) {
+  const until = Date.parse(env.MYOPS_OPSRENTAL_UAT_UNTIL ?? '');
+  return product === 'opsrental'
+    && env.VERCEL_ENV === 'preview'
+    && env.MYOPS_ENVIRONMENT === 'staging'
+    && env.MYOPS_USE_ISOLATED_STAGING === 'true'
+    && commercialGateApplies(env)
+    && env.VERCEL_BRANCH_URL === env.MYOPS_OPSRENTAL_UAT_PREVIEW_HOST
+    && Boolean(env.MYOPS_OPSRENTAL_UAT_PREVIEW_HOST)
+    && Boolean(env.MYOPS_OPSRENTAL_UAT_USER_ID)
+    && env.MYOPS_OPSRENTAL_UAT_USER_ID === userId
+    && Boolean(env.MYOPS_OPSRENTAL_UAT_ORGANIZATION_ID)
+    && (organizationId === undefined || organizationId === env.MYOPS_OPSRENTAL_UAT_ORGANIZATION_ID)
+    && until > now && until - now <= 30 * 60_000;
+}
+
 async function loadOrganizationEntitlement(client, userId, organizationId, product, now, env) {
   const [catalog, membership, subscriptions, grants] = await Promise.all([
     client.from('myops_products').select('slug,launch_status').eq('slug', product),
@@ -165,7 +181,8 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
   if ([catalog, membership, subscriptions, grants].some(result => result.error)) return null;
   if (!membership.data?.some(row => row.organization_id === organizationId)) return false;
   const paid = resolveProductStates({
-    userId, catalog: commercialCatalog(catalog.data || [], env),
+    userId, catalog: opsRentalUatEligible(env, { userId, organizationId, product, now })
+      ? catalog.data || [] : commercialCatalog(catalog.data || [], env),
     subscriptions: (subscriptions.data || []).filter(row => row.organization_id === organizationId && !row.personal_user_id),
     grants: (grants.data || []).filter(row => row.organization_id === organizationId),
     now,
@@ -227,8 +244,10 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
     });
   }
 
-  async function issueTicket({ userId, product, loginSessionId, organizationId }) {
-    if (commercialGateApplies(env) && !isCommerciallyReleased(env, product)) return { status: 403 };
+  async function issueTicket({ userId, product, loginSessionId, organizationId, rentalUat = false }) {
+    const scopedUat = rentalUat && organizationBindingEnabled(env, product) && Boolean(organizationId) &&
+      opsRentalUatEligible(env, { userId, organizationId, product, now: now() });
+    if (commercialGateApplies(env) && !isCommerciallyReleased(env, product) && !scopedUat) return { status: 403 };
     const bound = organizationBindingEnabled(env, product);
     if (bound ? typeof organizationId !== 'string' || !SESSION_ID.test(organizationId) : organizationId !== undefined) return { status: 400 };
     if (bound) organizationId = organizationId.toLowerCase();
