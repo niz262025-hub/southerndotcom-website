@@ -148,8 +148,30 @@ export async function loadCurrentEntitlements(client, userId, now, env = {}) {
 }
 
 // Activate per product only after its staging workspace integration is deployed.
+function customerWorkspaceEnabled(env, product) {
+  return env.VERCEL_ENV === 'production' && env.MYOPS_ENVIRONMENT === 'production'
+    && env.MYOPS_ENABLE_PRODUCTION_APP_ACCESS === 'true'
+    && env.MYOPS_ENABLE_CUSTOMER_WORKSPACE_PROVISIONING === 'true'
+    && ['opsfinance', 'opsflow'].includes(product);
+}
+
+async function loadCustomerWorkspaceProfile(admin, userId, organizationId) {
+  const [memberships, profile, organization] = await Promise.all([
+    admin.from('myops_memberships').select('organization_id').eq('user_id', userId).eq('status', 'active').limit(2),
+    admin.from('myops_profiles').select('account_type,display_name').eq('user_id', userId).maybeSingle(),
+    admin.from('myops_organizations').select('name,owner_user_id').eq('id', organizationId).maybeSingle(),
+  ]);
+  if (memberships.error || profile.error || organization.error) throw new Error('workspace_profile_unavailable');
+  if (memberships.data?.length !== 1 || memberships.data[0].organization_id !== organizationId
+    || organization.data?.owner_user_id !== userId || !['personal', 'business'].includes(profile.data?.account_type)) return null;
+  const display = profile.data.display_name?.trim();
+  const company = organization.data.name?.trim();
+  if (!display || display.length > 100 || !company || company.length > 160) return null;
+  return { display_name: display, company_name: company, workspace_provisioning: true };
+}
+
 export function organizationBindingEnabled(env, product) {
-  return env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
+  return ((env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging') || customerWorkspaceEnabled(env, product))
     && (env.MYOPS_ORGANIZATION_BOUND_PRODUCTS || '').split(',').map(value => value.trim()).includes(product);
 }
 
@@ -175,9 +197,17 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
       grants: grants.data ?? [], profile: profile.data,
     }) ? { access_mode: 'paid' } : false;
   }
+  let personalSubscriptions = [];
+  if (customerWorkspaceEnabled(env, product) && await loadCustomerWorkspaceProfile(client,userId,organizationId)) {
+    const personal = await client.from('myops_subscriptions')
+      .select('organization_id,personal_user_id,product_slug,is_complete_bundle,status,current_period_end')
+      .eq('personal_user_id',userId).is('organization_id',null);
+    if (personal.error) return null;
+    personalSubscriptions = personal.data ?? [];
+  }
   const paid = resolveProductStates({
     userId, catalog: commercialCatalog(catalog.data || [], env),
-    subscriptions: (subscriptions.data || []).filter(row => row.organization_id === organizationId && !row.personal_user_id),
+    subscriptions: [...(subscriptions.data || []).filter(row => row.organization_id === organizationId && !row.personal_user_id), ...personalSubscriptions],
     grants: (grants.data || []).filter(row => row.organization_id === organizationId),
     now,
   })[product] === 'active';
@@ -480,8 +510,10 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
         return entitled === false ? reply(403, { error: 'Application access is not authorized.' })
           : reply(503, { error: 'Application access could not be verified.' });
       }
-      const onboardingProfile = receivesCentralLabels(clientData.product_slug, env)
-        ? await loadAppProfile(admin, redeemed.user_id) : undefined;
+      const onboardingProfile = bound && customerWorkspaceEnabled(env, clientData.product_slug)
+        ? await loadCustomerWorkspaceProfile(admin, redeemed.user_id, redeemed.organization_id)
+        : receivesCentralLabels(clientData.product_slug, env)
+          ? await loadAppProfile(admin, redeemed.user_id) : undefined;
       const allowFinanceUatProvisioning = bound && clientData.product_slug === 'opsfinance'
         && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
         && redeemed.user_id === env.MYOPS_FINANCE_UAT_PROVISION_USER_ID

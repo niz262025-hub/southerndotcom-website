@@ -717,7 +717,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         // Tickets bind to a verified, live login-session record; without one, fail closed.
         if (!loginSessionId) return reply(401, { error: 'Sign in again to launch applications.', reason: 'login_required' });
         let organizationId = body.organization_id;
-        if (bound && PROJECT === STAGING_PROJECT) {
+        if (bound && (PROJECT === STAGING_PROJECT || productionAppAccessEnabled)) {
           if (organizationId !== undefined) return reply(400, { error: 'Workspace is assigned automatically.' });
           const key = serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY, PROJECT);
           if (!key) return reply(503, { error: 'Workspace is temporarily unavailable.' });
