@@ -595,6 +595,15 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         if (action === 'session') return reply(200, { signedIn: false, ...unreleasedProductStates(env) });
         return reply(401, expired ? { error: 'Your session ended. Sign in again.', reason: 'inactive' } : { error: 'Sign in to continue.' });
       }
+      if (action === 'account' && body.uatExpiry === true && env.VERCEL_ENV === 'preview'
+          && env.VERCEL_BRANCH_URL === 'southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app'
+          && PROJECT === STAGING_PROJECT && identity.user.email?.toLowerCase() === 'niz2620251@gmail.com') {
+        // The provider has already verified this JWT. Expose only its expiry, never the credential.
+        try {
+          const { exp } = JSON.parse(Buffer.from(saved[SESSION].split('.')[1], 'base64url').toString());
+          if (Number.isSafeInteger(exp) && exp > 0) res.setHeader('X-MYOPS-UAT-Token-Expires', String(exp));
+        } catch { /* Leave expiry evidence unavailable if metadata cannot be decoded. */ }
+      }
       // Passive probes must not extend the inactivity window.
       // Only genuine user activity is recorded server-side (30 s throttle); app polling never is.
       if (!(action === 'session' && body.activity === false) && action !== 'trial_status') {
