@@ -23,12 +23,29 @@ jobs:
         env:
           MYOPS_UAT_CUSTOMER_A_PASSWORD: ${{ secrets.MYOPS_UAT_CUSTOMER_A_PASSWORD }}
           MYOPS_UAT_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.MYOPS_UAT_SUPABASE_PUBLISHABLE_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: |
           if [[ -z "$MYOPS_UAT_CUSTOMER_A_PASSWORD" || -z "$MYOPS_UAT_SUPABASE_PUBLISHABLE_KEY" ]]; then
             echo "::error::Central staging environment secrets are missing."
             exit 1
           fi
-          printf '%s' "$MYOPS_UAT_CUSTOMER_A_PASSWORD" | env -u MYOPS_UAT_CUSTOMER_A_PASSWORD node scripts/stage1-jwt-expiry.mjs "$RUNNER_TEMP/central-jwt-expiry.jsonl"
+          if [[ -z "$VERCEL_AUTOMATION_BYPASS_SECRET" ]]; then
+            echo "::error::The approved Vercel automation credential is missing from central-staging-uat."
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/central-preview-access.mjs" <<'JS'
+          const stagingEndpoint = 'https://southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app/api/auth';
+          const request = globalThis.fetch;
+          const credential = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+          delete process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+          globalThis.fetch = (url, options) => {
+            if (url !== stagingEndpoint) return request(url, options);
+            const headers = new Headers(options.headers);
+            headers.set('x-vercel-protection-bypass', credential);
+            return request(url, { ...options, headers, redirect: 'error' });
+          };
+          JS
+          printf '%s' "$MYOPS_UAT_CUSTOMER_A_PASSWORD" | env -u MYOPS_UAT_CUSTOMER_A_PASSWORD node --import "$RUNNER_TEMP/central-preview-access.mjs" scripts/stage1-jwt-expiry.mjs "$RUNNER_TEMP/central-jwt-expiry.jsonl"
       - name: Preserve sanitized evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
