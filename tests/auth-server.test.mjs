@@ -134,15 +134,37 @@ test('account response uses verified identity and descriptive profile metadata',
   const result = await run({ action: 'account', userId: 'other-user' }, { client, headers: { cookie: signedIn() } });
   assert.ok(!tables.includes('myops_profiles'), 'account details must not depend on an unapproved profile table');
   assert.deepEqual(result.data, { email: user.email, profile: { display_name: 'A Person', account_type: 'business' },
-    products: { opsp: 'none', opsfinance: 'none', opsflow: 'none', opswms: 'coming_soon', opshr: 'coming_soon' }, lifetime: false });
+    products: { opsp: 'none', opsfinance: 'none', opsflow: 'none', opswms: 'coming_soon', opshr: 'coming_soon', opsrental: 'coming_soon' }, lifetime: false });
 });
-test('onboarding saves only descriptive metadata through the verified user and grants no role', async () => {
+function profileOptions(accountType) {
+  const client = mock({ getUser: async () => ({
+    data: { user: { ...user, user_metadata: { account_type: 'personal' } } }, error: null,
+  }) });
+  const key = 'sb_secret_profile_fixture';
+  return {
+    env: { MYOPS_SERVICE_ROLE_KEY: key },
+    factory: (_, credential) => credential !== key ? client : {
+      from(table) {
+        assert.equal(table, 'myops_profiles');
+        return { select: columns => {
+          assert.equal(columns, 'account_type');
+          return { eq: (column, value) => {
+            assert.equal(column, 'user_id');
+            assert.equal(value, user.id);
+            return { maybeSingle: async () => ({
+              data: accountType ? { account_type: accountType } : null, error: null,
+            }) };
+          } };
+        } };
+      },
+    },
+  };
+}
+
+test('profile saves descriptive metadata and preserves the database account type', async () => {
   let request;
-  const client = mock();
-  client.rpc = () => assert.fail('onboarding must not call an unapproved provisioning RPC');
-  client.from = () => assert.fail('onboarding must not depend on an unapproved profile table');
   const result = await run({ action: 'profile', displayName: 'A Person', accountType: 'business', companyName: 'Registered Company', role: 'admin' }, {
-    client,
+    ...profileOptions('business'),
     headers: { cookie: signedIn() },
     transport: async (url, init) => {
       request = { url, ...init };
@@ -160,10 +182,18 @@ test('onboarding rejects unsupported account types and reports upstream save fai
   const headers = { cookie: signedIn() };
   assert.equal((await run({ action: 'profile', displayName: 'A Person', accountType: 'admin' }, { headers })).code, 400);
   const result = await run({ action: 'profile', displayName: 'A Person', accountType: 'personal' }, {
-    headers, transport: async () => ({ ok: false }),
+    ...profileOptions('personal'), headers, transport: async () => ({ ok: false }),
   });
   assert.equal(result.code, 503);
 });
+test('profile rejects metadata matching an attempted type change and fails closed without a database profile', async () => {
+  const update = { action: 'profile', displayName: 'A Person', accountType: 'personal' };
+  const headers = { cookie: signedIn() };
+  const transport = async () => assert.fail('profile metadata must not be written');
+  assert.equal((await run(update, { ...profileOptions('business'), headers, transport })).code, 403);
+  assert.equal((await run(update, { ...profileOptions(null), headers, transport })).code, 503);
+});
+
 test('password update uses authenticated upstream, revokes refresh sessions and clears cookie', async () => {
   let request;
   const result = await run({ action: 'reset', password: 'new-staging-password' }, {
@@ -319,7 +349,7 @@ test('session probe: signed-in users get email and product states, never tokens'
     client: withData({ subscriptions: [personal()] }) });
   assert.equal(result.code, 200);
   assert.deepEqual(result.data, { signedIn: true, email: user.email,
-    products: { opsp: 'active', opsfinance: 'none', opsflow: 'none', opswms: 'coming_soon', opshr: 'coming_soon' }, lifetime: false });
+    products: { opsp: 'active', opsfinance: 'none', opsflow: 'none', opswms: 'coming_soon', opshr: 'coming_soon', opsrental: 'coming_soon' }, lifetime: false });
   assert.ok(!JSON.stringify(result.data).includes('test-access-token'));
 });
 test('15-minute inactivity is enforced server-side for every protected action', async () => {
@@ -400,6 +430,7 @@ test('production launch uses the central package entitlement and issues an app-s
     MYOPS_ENABLE_PRODUCTION_AUTH: 'true',
     MYOPS_ENABLE_PRODUCTION_APP_ACCESS: 'true',
     MYOPS_ENVIRONMENT: 'production',
+    MYOPS_COMMERCIAL_APP_SLUGS: 'opsp',
     MYOPS_APP_URL_OPSP: 'https://opsp.example.test/',
   };
   const headers = {
@@ -421,6 +452,17 @@ test('production launch uses the central package entitlement and issues an app-s
   assert.equal(result.code, 200);
   assert.deepEqual(result.data, { next: 'https://opsp.example.test/launch#t=single-use-ticket' });
   assert.deepEqual(issued, { userId: user.id, product: 'opsp', loginSessionId: LOGIN_ID });
+
+  for (const product of ['opsfinance', 'opshr', 'opsrental', 'opsflow', 'opsp']) {
+    issued = undefined;
+    const blocked = await run({ action: 'launch', product }, {
+      env: { ...productionEnv, MYOPS_COMMERCIAL_APP_SLUGS: '' }, headers,
+      client: withData({ subscriptions: [personal({ is_complete_bundle: true, product_slug: null })] }),
+      appAccessFactory,
+    });
+    assert.equal(blocked.code, 403, product);
+    assert.equal(issued, undefined, product);
+  }
 
   const denied = await run({ action: 'launch', product: 'opsp' }, {
     env: productionEnv, headers, client: withData(), appAccessFactory,
@@ -454,7 +496,7 @@ test('MYOPS logout and detected inactivity revoke all app sessions for the verif
 test('resolveProductStates: bundles, organisation grants and catalog state', () => {
   const states = (subscriptions, grants = []) => resolveProductStates({ userId: user.id, catalog, subscriptions, grants, now: NOW });
   const bundle = states([personal({ is_complete_bundle: true, product_slug: null })]);
-  assert.deepEqual(bundle, { opsp: 'active', opsfinance: 'active', opsflow: 'active', opswms: 'coming_soon', opshr: 'coming_soon' });
+  assert.deepEqual(bundle, { opsp: 'active', opsfinance: 'active', opsflow: 'active', opswms: 'coming_soon', opshr: 'coming_soon', opsrental: 'coming_soon' });
   const org = { personal_user_id: null, organization_id: 'org-1', product_slug: 'opsfinance', is_complete_bundle: false, status: 'active', current_period_end: null };
   assert.equal(states([org]).opsfinance, 'none');
   assert.equal(states([org], [{ organization_id: 'org-2', product_slug: 'opsfinance' }]).opsfinance, 'none');
@@ -1072,4 +1114,229 @@ test('logo upload and account readback keep the verified owner and expose only a
  assert.equal((await run({action:'profile-logo',operation:'remove'},{headers,client,transport})).code,200);
  assert.equal(metadata.logo_path,null);
  const removed=await run({action:'account'},{headers,client});assert.equal(removed.data.profile.has_logo,undefined);
+});
+
+test('organization launch options include only active memberships of verified identity', async () => {
+  const selected = 'f1dfca04-db7d-4ff4-89c5-cdbc95c3099d';
+  const second = 'f2dfca04-db7d-4ff4-89c5-cdbc95c3099d';
+  const other = 'f3dfca04-db7d-4ff4-89c5-cdbc95c3099d';
+  const filters = [];
+  const admin = { from(table) {
+    return {
+      select() { return this; },
+      eq(key, value) { filters.push([table, key, value]); return this; },
+      in(key, ids) { assert.equal(key, 'id'); assert.deepEqual(ids, [selected, second]); return this; },
+      then(resolve) { return resolve({ error: null, data: table === 'myops_memberships'
+        ? [{ organization_id: selected }, { organization_id: second }]
+        : [{ id: selected, name: 'First' }, { id: second, name: 'Second' }, { id: other, name: 'Other' }] }); },
+    };
+  } };
+  const config = { ...env, MYOPS_ENVIRONMENT: 'staging', MYOPS_ORGANIZATION_BOUND_PRODUCTS: 'opsp', MYOPS_SERVICE_ROLE_KEY: 'sb_secret_fixture' };
+  const options = { env: config, headers: { cookie: signedIn() }, factory: (_url, key) => key === 'sb_secret_fixture' ? admin : mock() };
+  assert.equal((await run({ action: 'launch-options', product: 'opsp' }, { env: config })).code, 401);
+  const response = await run({ action: 'launch-options', product: 'opsp', userId: 'other-user' }, options);
+  assert.equal(response.code, 200);
+  assert.deepEqual(response.data.organizations, [{ id: selected, name: 'First' }, { id: second, name: 'Second' }]);
+  assert.ok(filters.some(([table, key, value]) => table === 'myops_memberships' && key === 'user_id' && value === user.id));
+  assert.ok(filters.some(([table, key, value]) => table === 'myops_memberships' && key === 'status' && value === 'active'));
+  assert.deepEqual((await run({ action: 'launch-options', product: 'opsfinance' }, options)).data, { organizationRequired: false });
+});
+
+test('rejected or expired staging TAC cannot provision a workspace or issue a session', async () => {
+  const key = 'sb_secret_workspace_fixture';
+  for (const code of ['otp_expired', 'invalid_grant']) {
+    const client = mock({ verifyOtp: async () => ({ data: null, error: { code } }) });
+    const response = await run({ action: 'verify_signup_otp', email: user.email, token: '123456' }, {
+      env: {
+        MYOPS_ENVIRONMENT: 'staging',
+        MYOPS_USE_ISOLATED_STAGING: 'true',
+        VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co',
+        MYOPS_SERVICE_ROLE_KEY: key,
+      },
+      factory: (_, credential) => credential === key
+        ? { rpc: async () => assert.fail('Rejected TAC must not provision a workspace') } : client,
+      appAccessFactory: () => ({ startLogin: async () => assert.fail('Rejected TAC must not start a session') }),
+    });
+    assert.equal(response.code, 400);
+    assert.equal(response.headers['Set-Cookie'], undefined);
+  }
+});
+
+test('verified staging TAC and login provision the workspace for the verified user', async () => {
+  const calls = [];
+  const key = 'sb_secret_workspace_fixture';
+  const client = mock({ verifyOtp: async () => ({ data: { session }, error: null }) });
+  const options = {
+    env: {
+      MYOPS_ENVIRONMENT: 'staging',
+      MYOPS_USE_ISOLATED_STAGING: 'true',
+      VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co',
+      MYOPS_SERVICE_ROLE_KEY: key,
+    },
+    factory: (_, credential) => credential === key ? {
+      rpc: async (name, args) => {
+        if (name === 'myops_ensure_customer_workspace') calls.push(args);
+        return { data: 'existing', error: null };
+      },
+    } : client,
+    appAccessFactory: () => ({}),
+  };
+  assert.equal((await run({ action: 'verify_signup_otp', email: user.email, token: '123456' }, options)).code, 200);
+  assert.equal((await run(login, options)).code, 200);
+  assert.deepEqual(calls, [{ p_user_id: user.id }, { p_user_id: user.id }]);
+});
+
+test('isolated staging launch uses the sole active workspace and rejects conflicts and client overrides', async () => {
+  const organizationId = 'f1dfca04-db7d-4ff4-89c5-cdbc95c3099d';
+  const key = 'sb_secret_workspace_fixture';
+  const products = ['opsp', 'opsfinance', 'opsflow', 'opshr', 'opsrental'];
+  const member = { organization_id: organizationId, status: 'active' };
+  let memberships = [{ organization_id: 'historical-workspace', status: 'suspended' }, member];
+  const issued = [];
+  const options = {
+    env: {
+      MYOPS_ENVIRONMENT: 'staging',
+      MYOPS_USE_ISOLATED_STAGING: 'true',
+      VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co',
+      MYOPS_SERVICE_ROLE_KEY: key,
+      MYOPS_ORGANIZATION_BOUND_PRODUCTS: products.join(','),
+    },
+    headers: { cookie: signedIn() },
+    factory: (_, credential) => credential === key ? {
+      from(table) {
+        assert.equal(table, 'myops_memberships');
+        return { select: () => ({ eq: (column, value) => {
+          assert.equal(column, 'user_id');
+          assert.equal(value, user.id);
+          return { eq: (statusColumn, status) => {
+            assert.equal(statusColumn, 'status');
+            assert.equal(status, 'active');
+            return { limit: async (size) => ({
+              data: memberships.filter(row => row.status === status).slice(0, size),
+              error: null,
+            }) };
+          } };
+        } }) };
+      },
+    } : mock(),
+    appAccessFactory: () => ({
+      issueTicket: async args => {
+        issued.push(args);
+        return { status: 200, next: 'https://app.example.test' };
+      },
+    }),
+  };
+  assert.deepEqual((await run({ action: 'launch-options', product: 'opsp' }, options)).data, { organizationRequired: false });
+  for (const product of products) {
+    assert.equal((await run({ action: 'launch', product }, options)).code, 200);
+  }
+  assert.deepEqual(issued.map(ticket => [ticket.product, ticket.organizationId]), products.map(product => [product, organizationId]));
+  assert.equal((await run({ action: 'launch', product: 'opsp', organization_id: organizationId }, options)).code, 400);
+  memberships = [member, { organization_id: 'another-workspace', status: 'active' }];
+  assert.equal((await run({ action: 'launch', product: 'opsp' }, options)).code, 409);
+  memberships = [];
+  assert.equal((await run({ action: 'launch', product: 'opsp' }, options)).code, 403);
+  assert.equal(issued.length, products.length);
+});
+
+test('commercial Preview blocks all unreleased launch and checkout requests before side effects', async () => {
+  const options = {
+    env: {
+      MYOPS_ENVIRONMENT: 'staging',
+      MYOPS_USE_ISOLATED_STAGING: 'true',
+      VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co',
+      MYOPS_ENFORCE_COMMERCIAL_PREVIEW: 'true',
+      MYOPS_COMMERCIAL_APP_SLUGS: '',
+    },
+    headers: { cookie: signedIn() },
+    client: withData({ subscriptions: [personal({ is_complete_bundle: true, product_slug: null })] }),
+    appAccessFactory: () => ({ issueTicket: async () => assert.fail('Unexpected ticket issuance') }),
+    transport: async () => assert.fail('Unexpected payment provider request'),
+  };
+  for (const product of ['opsfinance', 'opshr', 'opsrental', 'opsflow', 'opsp']) {
+    const launch = await run({ action: 'launch', product }, options);
+    assert.equal(launch.code, 403, product);
+    assert.equal(launch.data.next, undefined);
+    const checkout = await run({ action: 'checkout', plan: 'single_app_monthly', product }, options);
+    assert.equal(checkout.code, 403, product);
+    assert.equal(checkout.data.next, undefined);
+  }
+  for (const plan of ['founders_lifetime', 'duo_monthly', 'triple_monthly', 'all_apps_monthly']) {
+    assert.equal((await run({ action: 'checkout', plan }, options)).code, 403, plan);
+  }
+});
+
+test('duplicate registration responses do not provision a profile or issue a login', async () => {
+  const body = { ...login, action: 'register', ...registrationDetails, accountType: 'personal', displayName: 'Synthetic duplicate' };
+  const key = 'sb_secret_workspace_fixture';
+  const duplicateResponses = [
+    { data: null, error: { code: 'user_already_exists', status: 422 } },
+    { data: { user: { id: user.id, identities: [] } }, error: null },
+  ];
+  for (const duplicate of duplicateResponses) {
+    let writes = 0;
+    const result = await run(body, {
+      env: { MYOPS_SERVICE_ROLE_KEY: key },
+      factory: (_, credential) => credential === key
+        ? { rpc: async () => { writes++; throw new Error('Unexpected duplicate registration write'); } }
+        : mock({ signUp: async () => duplicate }),
+    });
+    assert.equal(result.code, 200, 'avoid disclosing whether the account exists');
+    assert.equal(result.headers['Set-Cookie'], undefined);
+    assert.equal(writes, 0);
+  }
+});
+
+test('Central refresh rotates once across concurrent passive probes without extending activity', async () => {
+  let claimed = false;
+  let renewals = 0;
+  let live = true;
+  let tokenValid = true;
+  const initial = { ...session, expires_at: Math.floor(Date.now() / 1000) + 75, refresh_token: 'refresh-first' };
+  const upstream = mock({
+    signInWithPassword: async () => ({ data: { session: initial } }),
+    getUser: async () => tokenValid ? { data: { user } } : { data: {}, error: { status: 401 } },
+    refreshSession: async ({ refresh_token }) => {
+      assert.equal(refresh_token, initial.refresh_token);
+      renewals += 1;
+      return { data: { session: { ...session, access_token: 'renewed-access', refresh_token: 'refresh-next' } } };
+    },
+  });
+  upstream.rpc = async (name, args) => {
+    assert.equal(name, 'myops_check_app_rate_limit');
+    assert.equal(args.p_limit, 1);
+    assert.match(args.p_key_hash, /^[0-9a-f]{64}$/);
+    const acquired = !claimed;
+    claimed = true;
+    return { data: acquired };
+  };
+  const options = {
+    client: upstream,
+    env: { MYOPS_SERVICE_ROLE_KEY: 'sb_secret_test' },
+    appAccessFactory: () => ({
+      loginLive: async () => live,
+      touchLogin: async () => assert.fail('passive refresh must not record activity'),
+      revokeUserSessions: async () => true,
+    }),
+  };
+  const loginResult = await run(login, options);
+  const cookies = loginResult.headers['Set-Cookie'];
+  assert.ok(cookies.some(cookie => /^__Host-myops-refresh=.*; Path=\/; HttpOnly; Secure; SameSite=Lax/.test(cookie)));
+  const input = { ...options, headers: { cookie: cookies.map(cookie => cookie.split(';')[0]).join('; ') } };
+  const passive = { action: 'session', activity: false };
+  live = false;
+  assert.equal((await run(passive, input)).code, 401);
+  assert.equal(renewals, 0);
+  live = true;
+  tokenValid = false;
+  assert.equal((await run(passive, input)).data.signedIn, false);
+  assert.equal(renewals, 0);
+  tokenValid = true;
+  const results = await Promise.all([run(passive, input), run(passive, input)]);
+  assert.equal(renewals, 1);
+  assert.ok(results.every(result => result.code === 200 && result.data.signedIn && !JSON.stringify(result.data).includes('refresh-')));
+  const rotated = results.filter(result => result.headers['Set-Cookie']);
+  assert.equal(rotated.length, 1);
+  assert.ok(rotated[0].headers['Set-Cookie'].some(cookie => cookie.startsWith('__Host-myops-access=renewed-access;')));
+  assert.ok(rotated[0].headers['Set-Cookie'].every(cookie => !cookie.startsWith('__Host-myops-activity=')));
 });
