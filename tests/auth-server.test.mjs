@@ -1340,3 +1340,73 @@ test('Central refresh rotates once across concurrent passive probes without exte
   assert.ok(rotated[0].headers['Set-Cookie'].some(cookie => cookie.startsWith('__Host-myops-access=renewed-access;')));
   assert.ok(rotated[0].headers['Set-Cookie'].every(cookie => !cookie.startsWith('__Host-myops-activity=')));
 });
+
+test('MYOPS diagnostic rejection cases', async () => {
+  const cases = [
+    ['provider_login_failed', {
+      signInWithPassword: async () => ({data: {}, error: {message: 'fixture'}})
+    }],
+    ['session_token_missing', {
+      signInWithPassword: async () => ({data: {session: null}, error: null})
+    }],
+    ['session_user_failed', {
+      getUser: async () => ({data: {}, error: {message: 'fixture'}})
+    }],
+    ['session_email_unconfirmed', {
+      getUser: async () => ({data: {user: {...user, email_confirmed_at: null}}, error: null})
+    }],
+    ['session_ttl_invalid', {
+      signInWithPassword: async () => ({data: {session: {...session, expires_at: 1}}, error: null})
+    }],
+    ['session_token_oversize', {
+      signInWithPassword: async () => ({data: {session: {...session, access_token: 'x'.repeat(3501)}}, error: null})
+    }]
+  ];
+
+  for (const [code, overrides] of cases) {
+    const events = [];
+    const client = mock();
+    Object.assign(client.auth, overrides);
+    const result = await run(login, {
+      client,
+      env: {
+        MYOPS_ENVIRONMENT: 'staging',
+        MYOPS_USE_ISOLATED_STAGING: 'true',
+        VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co'
+      },
+      diagnostic: event => events.push(event)
+    });
+    assert.equal(result.code, 401, code);
+    assert.deepEqual(events.map(e => e.code), ['login_handler_reached', code]);
+    assert.ok(events[0].correlationId);
+    assert.equal(events[0].correlationId, events[1].correlationId);
+    for (const event of events) {
+      assert.deepEqual(Object.keys(event).sort(), ['code', 'correlationId', 'event', 'timestamp']);
+      assert.ok(Number.isFinite(Date.parse(event.timestamp)));
+    }
+    console.log('DIAGNOSTIC PASS:', code);
+  }
+});
+
+test('MYOPS diagnostic production suppression', async () => {
+  const events = [];
+  const client = mock();
+  client.auth.signInWithPassword = async () => ({
+    data: {},
+    error: {message: 'fixture'}
+  });
+
+  const result = await run(login, {
+    client,
+    env: {
+      VERCEL_ENV: 'production',
+      MYOPS_ENABLE_PRODUCTION_AUTH: 'true'
+    },
+    headers: { host: "www.myops.com.my", origin: "https://www.myops.com.my" },
+    diagnostic: event => events.push(event)
+  });
+
+  assert.equal(result.code, 401);
+  assert.equal(events.length, 0);
+  console.log('PRODUCTION LOGGING SUPPRESSION PASS');
+});

@@ -1,7 +1,7 @@
 import { trialAction } from './trial-activation.js';
 import { serverServiceKey } from './service-key.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { profileFields, descriptiveProfile } from './profile-fields.js';
 import { changeProfileLogo, decodeLogo, ownedLogoPath, profileLogoUrl } from './profile-logo.js';
@@ -340,12 +340,14 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
     const touch = () => setCookie(ACTIVITY, signActivity(secret, now()), INACTIVITY_MS / 1000);
     const cookieIdentity = () => verifiedIdentity(secret, saved[IDENTITY], now());
     const clearAll = () => [SESSION, REFRESH, ACTIVITY, IDENTITY, LOGIN, VERIFIER].forEach((name) => setCookie(name, '', 0));
-    const saveSession = async (session, access, provisionWorkspace = false) => {
-      if (!session?.access_token) return false;
+    const saveSession = async (session, access, provisionWorkspace = false, report = () => {}) => {
+      if (!session?.access_token) { report('session_token_missing'); return false; }
       const { data, error } = await client.auth.getUser(session.access_token);
-      if (error || !data.user?.email_confirmed_at) return false;
+      if (error) { report('session_user_failed'); return false; }
+      if (!data.user?.email_confirmed_at) { report('session_email_unconfirmed'); return false; }
       const ttl = Math.min(3600, Math.floor(session.expires_at - Date.now() / 1000));
-      if (!(ttl > 0) || session.access_token.length > 3500) return false;
+      if (!(ttl > 0)) { report('session_ttl_invalid'); return false; }
+      if (session.access_token.length > 3500) { report('session_token_oversize'); return false; }
       const productionProvisioning = production && env.MYOPS_ENVIRONMENT === 'production'
         && PROJECT === PRODUCTION_PROJECT && env.MYOPS_ENABLE_PRODUCTION_WORKSPACE_PROVISIONING === 'true';
       if (provisionWorkspace && (PROJECT === STAGING_PROJECT || productionProvisioning)) {
@@ -520,9 +522,17 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         return reply(200, { message: 'If confirmation is pending, a new code has been sent.' });
       }
       if (action === 'login') {
+        const enabled = env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging' && PROJECT === STAGING_PROJECT;
+        const correlationId = enabled ? randomUUID() : null;
+        const report = (code) => {
+          if (!enabled) return;
+          try { diagnostic({ event: 'central_login_diagnostic', code, correlationId, timestamp: new Date().toISOString() }); } catch { /* Logging must not affect authentication. */ }
+        };
+        report('login_handler_reached');
         if (!validEmail || typeof body.password !== 'string' || body.password.length > 128) return reply(400, { error: 'Invalid email or password.' });
         const { data, error } = await client.auth.signInWithPassword({ email: body.email, password: body.password });
-        if (error || !await saveSession(data?.session, appAccess, true)) return reply(401, { error: 'Invalid credentials or email not confirmed.' });
+        if (error) { report('provider_login_failed'); return reply(401, { error: 'Invalid credentials or email not confirmed.' }); }
+        if (!await saveSession(data?.session, appAccess, true, report)) return reply(401, { error: 'Invalid credentials or email not confirmed.' });
         return reply(200, { next: '/' });
       }
       if (action === 'forgot') {
