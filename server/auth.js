@@ -298,8 +298,16 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
     if (env.VERCEL_ENV !== 'preview' && !(production && env.MYOPS_ENABLE_PRODUCTION_AUTH === 'true')) {
       return reply(404, { error: 'Authentication is not enabled for this deployment.' });
     }
-    const origin = production ? 'https://www.myops.com.my'
-      : env.VERCEL_BRANCH_URL ? `https://${env.VERCEL_BRANCH_URL}` : '';
+    const recoveryHost = env.VERCEL_URL;
+    const useRecoveryOrigin = production
+      && env.MYOPS_ENABLE_RECOVERY_DEPLOYMENT_ORIGIN === 'true'
+      && typeof recoveryHost === 'string'
+      && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.vercel\.app$(?![\s\S])/.test(recoveryHost)
+      && req.headers.host === recoveryHost;
+    let origin = env.VERCEL_BRANCH_URL ? `https://${env.VERCEL_BRANCH_URL}` : '';
+    if (production) {
+      origin = useRecoveryOrigin ? `https://${recoveryHost}` : 'https://www.myops.com.my';
+    }
     if (!origin || req.headers.host !== new URL(origin).host) {
       return reply(403, { error: 'Use the trusted MYOPS website URL.' });
     }
