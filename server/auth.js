@@ -6,7 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { profileFields, descriptiveProfile } from './profile-fields.js';
 import { changeProfileLogo, decodeLogo, ownedLogoPath, profileLogoUrl } from './profile-logo.js';
 import { commercialGateApplies, isCommerciallyReleased, commercialCatalog, unreleasedProductStates } from './commercial-availability.js';
-import { createAppAccess, loadCurrentEntitlements, organizationBindingEnabled } from './app-access.js';
+import { createAppAccess, loadCurrentEntitlements, organizationBindingEnabled, opsRentalUatEligible } from './app-access.js';
 import { createPayments, paymentGateway } from './payments.js';
 import { PRODUCT_SLUGS, hasLifetime, resolveProductStates, isPlatformAdmin } from './entitlements.js';
 
@@ -720,7 +720,10 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       if (action === 'launch') {
         if (typeof body.product !== 'string' || !SLUG.test(body.product)) return reply(400, { error: 'Unknown product.' });
-        if (commercialGateApplies(env) && !isCommerciallyReleased(env, body.product)) {
+        const rentalUat = body.uat === true && opsRentalUatEligible(env, {
+          userId: identity.user.id, product: body.product, now: now(),
+        });
+        if (commercialGateApplies(env) && !isCommerciallyReleased(env, body.product) && !rentalUat) {
           return reply(403, { error: 'This application is coming soon.' });
         }
         const bound = organizationBindingEnabled(env, body.product);
@@ -746,7 +749,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
           if (memberships[0]?.status !== 'active') return reply(403, { error: 'No active workspace is available.' });
           organizationId = memberships[0].organization_id;
         }
-        const launch = await appAccess.issueTicket({ userId: identity.user.id, product: body.product, loginSessionId, ...(bound ? { organizationId } : {}) });
+        const launch = await appAccess.issueTicket({ userId: identity.user.id, product: body.product, loginSessionId, ...(bound ? { organizationId } : {}), ...(rentalUat ? { rentalUat: true } : {}) });
         if (launch?.status === 400) return reply(400, { error: 'Select a valid organization to launch this application.' });
         if (launch?.status === 403) return reply(403, { error: 'Application access is not authorized for this organization.' });
         if (launch?.status === 429) return reply(429, { error: 'Please wait before trying again.' });
