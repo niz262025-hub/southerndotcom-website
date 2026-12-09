@@ -1340,3 +1340,37 @@ test('Central refresh rotates once across concurrent passive probes without exte
   assert.ok(rotated[0].headers['Set-Cookie'].some(cookie => cookie.startsWith('__Host-myops-access=renewed-access;')));
   assert.ok(rotated[0].headers['Set-Cookie'].every(cookie => !cookie.startsWith('__Host-myops-activity=')));
 });
+
+
+test('recovery build disables commercial mutations even with production opt-ins', async () => {
+  const options = {
+    env: {
+      VERCEL_ENV: 'production', MYOPS_ENVIRONMENT: 'production', MYOPS_ENABLE_PRODUCTION_AUTH: 'true',
+      MYOPS_ENABLE_PRODUCTION_APP_ACCESS: 'true', MYOPS_ENABLE_COMMERCIAL_CHECKOUT: 'true',
+      MYOPS_ENABLE_LIVE_PAYMENTS: 'true', MYOPS_COMMERCIAL_APP_SLUGS: 'opsp',
+    },
+    headers: {host: 'www.myops.com.my', origin: 'https://www.myops.com.my', cookie: signedIn()},
+    transport: () => assert.fail('unexpected commercial transport'),
+    appAccessFactory: () => ({issueTicket: () => assert.fail('unexpected ticket')}),
+  };
+  for (const action of ['launch', 'launch-options', 'checkout', 'payment_reconcile', 'trial_start']) {
+    const res = await run({action, product: 'opsp'}, options);
+    assert.equal(res.code, 503, action);
+    assert.equal(res.headers['Set-Cookie'], undefined);
+  }
+  assert.deepEqual((await run({action: 'founders'}, options)).data, {available: false});
+  assert.equal((await run(login, options)).code, 200);
+  assert.equal((await run({action: 'account'}, {...options, headers: {...options.headers, cookie: ''}})).code, 401);
+});
+
+test('recovery build defers callbacks and blocks ticket redemption and quota writes', async () => {
+  for (const path of ['../api/toyyibpay-callback.js', '../api/app/redeem.js', '../api/app/trial-quota.js']) {
+    const {default: handle} = await import(path);
+    const res = {
+      setHeader: (name, value) => assert.deepEqual([name, value], ['Cache-Control', 'no-store']),
+      status(code) { assert.equal(code, 503); return this; },
+      json(body) { assert.equal(typeof body.error, 'string'); },
+    };
+    await handle({method: 'POST'}, res);
+  }
+});

@@ -1,2 +1,1 @@
-import { createCallbackHandler } from '../server/toyyibpay-callback.js';
-export default createCallbackHandler();
+export { default } from '../server/recovery-unavailable.js';

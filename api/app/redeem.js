@@ -1,3 +1,1 @@
-import { createAppAccess } from '../../server/app-access.js';
-
-export default createAppAccess().redeem;
+export { default } from '../../server/recovery-unavailable.js';

@@ -376,6 +376,11 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
       if (!body || Array.isArray(body) || JSON.stringify(body).length > (body.action === 'profile-logo' ? 360000 : 12000)) return reply(400, { error: 'Invalid request.' });
       const { action } = body;
+      // Recovery build: keep account authentication available while commercial writes are paused.
+      if (['launch', 'launch-options', 'checkout', 'payment_reconcile', 'trial_start'].includes(action)) {
+        return reply(503, { error: 'This feature is temporarily unavailable.' });
+      }
+      if (action === 'founders') return reply(200, { available: false });
       const productionAppAccessEnabled = production
         && env.MYOPS_ENVIRONMENT === 'production'
         && env.MYOPS_ENABLE_PRODUCTION_APP_ACCESS === 'true';

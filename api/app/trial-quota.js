@@ -1,2 +1,1 @@
-import { createAppAccess } from '../../server/app-access.js';
-export default createAppAccess().trialQuota;
+export { default } from '../../server/recovery-unavailable.js';
