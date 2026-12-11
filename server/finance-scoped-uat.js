@@ -4,7 +4,7 @@ export const financeUatOrganization = '9405ced8-701a-4079-b53b-a868bf550ac0';
 
 export const stagingUatDestinations = Object.freeze({
   opsfinance: 'https://opsfinance-git-feature-central-org-w-e779c9-mohd-syaiful-nizam1.vercel.app',
-  opsp: 'https://opsp-mobile-r1-c2734as4j-mohd-syaiful-nizam1.vercel.app',
+  opsp: 'https://opsp-mobile-r1-git-feature-central-o-284251-mohd-syaiful-nizam1.vercel.app',
   opshr: 'https://opshr-keqqjn9cu-mohd-syaiful-nizam1.vercel.app',
   opsrental: 'https://opsrental-staging-hbx7xyjoy-mohd-syaiful-nizam1.vercel.app',
   opsflow: 'https://opsflow-staging-hkel28eow-mohd-syaiful-nizam1.vercel.app',
