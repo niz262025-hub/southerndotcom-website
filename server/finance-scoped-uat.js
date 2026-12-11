@@ -1,6 +1,6 @@
 const dayMs = 24 * 60 * 60 * 1000;
 export const financeUatBranch = 'uat/opsfinance-scoped-access';
-export const financeUatUser = 'bceed458-0eb8-4bc5-8a8d-a4db0a684bd5';
+export const financeUatUser = '8b8bfa30-b282-4c37-8495-f2e0467248fc';
 export const financeUatOrganization = '9405ced8-701a-4079-b53b-a868bf550ac0';
 
 export function financeUatPreview(env) {
