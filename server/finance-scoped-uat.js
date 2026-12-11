@@ -2,6 +2,14 @@ export const financeUatBranch = 'uat/opsfinance-scoped-access';
 export const financeUatUser = '8b8bfa30-b282-4c37-8495-f2e0467248fc';
 export const financeUatOrganization = '9405ced8-701a-4079-b53b-a868bf550ac0';
 
+export const stagingUatDestinations = Object.freeze({
+  opsfinance: 'https://opsfinance-mgmx5ycux-mohd-syaiful-nizam1.vercel.app',
+  opsp: 'https://opsp-mobile-r1-c2734as4j-mohd-syaiful-nizam1.vercel.app',
+  opshr: 'https://opshr-keqqjn9cu-mohd-syaiful-nizam1.vercel.app',
+  opsrental: 'https://opsrental-staging-hbx7xyjoy-mohd-syaiful-nizam1.vercel.app',
+  opsflow: 'https://opsflow-staging-hkel28eow-mohd-syaiful-nizam1.vercel.app',
+});
+
 export function financeUatPreview(env) {
   const host = env.MYOPS_FINANCE_SCOPED_UAT_PREVIEW_HOST;
   return env.VERCEL_ENV === 'preview'
@@ -14,7 +22,7 @@ export function financeUatPreview(env) {
 
 export function financeUatGrantActive(env, { userId, organizationId, product }) {
   return financeUatPreview(env)
-    && product === 'opsfinance'
+    && Object.hasOwn(stagingUatDestinations, product)
     && userId === financeUatUser
     && organizationId === financeUatOrganization;
 }

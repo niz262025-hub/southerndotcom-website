@@ -11,8 +11,10 @@ const env = {
 const scope = { userId: financeUatUser, organizationId: financeUatOrganization, product: 'opsfinance' };
 
 test('requires the exact scope without a temporary entitlement window', () => {
-  assert.equal(financeUatGrantActive(env, scope), true);
-  for (const override of [{ userId: 'other' }, { organizationId: 'other' }, { product: 'opsrental' }]) {
+  for (const product of ['opsfinance', 'opsp', 'opshr', 'opsrental', 'opsflow']) {
+    assert.equal(financeUatGrantActive(env, { ...scope, product }), true);
+  }
+  for (const override of [{ userId: 'other' }, { organizationId: 'other' }, { product: 'opswms' }]) {
     assert.equal(financeUatGrantActive(env, { ...scope, ...override }), false);
   }
   for (const override of [{ VERCEL_ENV: 'production' }, { MYOPS_ENVIRONMENT: 'production' },

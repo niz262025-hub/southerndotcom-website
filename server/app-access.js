@@ -1,5 +1,5 @@
 import { commercialCatalog, commercialGateApplies, isCommerciallyReleased } from './commercial-availability.js';
-import { financeUatEntitled, financeUatGrantActive, financeUatPreview } from './finance-scoped-uat.js';
+import { financeUatEntitled, financeUatGrantActive, financeUatPreview, financeUatOrganization, financeUatUser, stagingUatDestinations } from './finance-scoped-uat.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
 import { consumeVerifiedTrialQuota } from './trial-quota.js';
 import { loadAppProfile } from './app-profile.js';
@@ -147,8 +147,20 @@ export async function loadCurrentEntitlements(client, userId, now, env = {}) {
   return (await loadEntitlementSnapshot(client, userId, now, env))?.products ?? null;
 }
 
+export async function loadScopedUatProducts(client, userId, now, env) {
+  if (!financeUatPreview(env) || userId !== financeUatUser) return {};
+  const { data, error } = await client.from('myops_memberships').select('organization_id')
+    .eq('user_id', userId).eq('status', 'active').limit(2);
+  if (error || data?.length !== 1 || data[0].organization_id !== financeUatOrganization) return {};
+  const entries = await Promise.all(Object.keys(stagingUatDestinations).map(async product => [
+    product, await loadOrganizationEntitlement(client, userId, financeUatOrganization, product, now, env),
+  ]));
+  return Object.fromEntries(entries.filter(([, entitlement]) => entitlement).map(([product]) => [product, 'active']));
+}
+
 // Activate per product only after its staging workspace integration is deployed.
 export function organizationBindingEnabled(env, product) {
+  if (financeUatPreview(env) && Object.hasOwn(stagingUatDestinations, product)) return true;
   return env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
     && (env.MYOPS_ORGANIZATION_BOUND_PRODUCTS || '').split(',').map(value => value.trim()).includes(product);
 }
@@ -165,7 +177,7 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
   ]);
   if ([catalog, membership, subscriptions, grants].some(result => result.error)) return null;
   if (!membership.data?.some(row => row.organization_id === organizationId)) return false;
-  if (product === 'opsfinance' && financeUatPreview(env)) {
+  if (financeUatPreview(env) && userId === financeUatUser && Object.hasOwn(stagingUatDestinations, product)) {
     const scope = { userId, organizationId, product, now };
     if (!financeUatGrantActive(env, scope)) return false;
     const profile = await client.from('myops_profiles').select('account_type').eq('user_id', userId).maybeSingle();
@@ -240,12 +252,12 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
 
   async function issueTicket({ userId, product, loginSessionId, organizationId }) {
     const bound = organizationBindingEnabled(env, product);
-    const financeUat = bound && product === 'opsfinance' && financeUatPreview(env);
+    const financeUat = bound && financeUatGrantActive(env, { userId, organizationId, product });
     if (commercialGateApplies(env) && !isCommerciallyReleased(env, product) && !financeUat) return { status: 403 };
     if (bound ? typeof organizationId !== 'string' || !SESSION_ID.test(organizationId) : organizationId !== undefined) return { status: 400 };
     if (bound) organizationId = organizationId.toLowerCase();
     if (!configured(env) || !PRODUCT.test(product) || !USER_ID.test(String(loginSessionId))) return null;
-    const target = env[`MYOPS_APP_URL_${product.toUpperCase()}`];
+    const target = financeUat ? stagingUatDestinations[product] : env[`MYOPS_APP_URL_${product.toUpperCase()}`];
     if (typeof target !== 'string') return null;
     let destination;
     try {
