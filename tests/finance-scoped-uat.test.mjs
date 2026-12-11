@@ -3,26 +3,21 @@ import assert from 'node:assert/strict';
 import { financeUatBranch, financeUatEntitled, financeUatGrantActive, financeUatOrganization, financeUatUser } from '../server/finance-scoped-uat.js';
 
 const host = 'central-finance-uat.vercel.app';
-const start = '2026-12-03T00:00:00.000Z';
-const end = '2026-12-04T00:00:00.000Z';
 const env = {
   VERCEL_ENV: 'preview', MYOPS_ENVIRONMENT: 'staging', MYOPS_USE_ISOLATED_STAGING: 'true',
   VERCEL_GIT_COMMIT_REF: financeUatBranch, VERCEL_BRANCH_URL: host,
   MYOPS_FINANCE_SCOPED_UAT_PREVIEW_HOST: host,
-  MYOPS_FINANCE_SCOPED_UAT_START: start, MYOPS_FINANCE_SCOPED_UAT_END: end,
 };
-const scope = { userId: financeUatUser, organizationId: financeUatOrganization, product: 'opsfinance', now: Date.parse(start) };
+const scope = { userId: financeUatUser, organizationId: financeUatOrganization, product: 'opsfinance' };
 
-test('requires the exact scope and approved window of at most 24 hours', () => {
+test('requires the exact scope without a temporary entitlement window', () => {
   assert.equal(financeUatGrantActive(env, scope), true);
-  for (const override of [{ userId: 'other' }, { organizationId: 'other' }, { product: 'opsrental' },
-    { now: Date.parse(start) - 1 }, { now: Date.parse(end) }]) {
+  for (const override of [{ userId: 'other' }, { organizationId: 'other' }, { product: 'opsrental' }]) {
     assert.equal(financeUatGrantActive(env, { ...scope, ...override }), false);
   }
   for (const override of [{ VERCEL_ENV: 'production' }, { MYOPS_ENVIRONMENT: 'production' },
     { MYOPS_USE_ISOLATED_STAGING: 'false' }, { VERCEL_GIT_COMMIT_REF: 'main' },
-    { VERCEL_BRANCH_URL: 'other.vercel.app' }, { MYOPS_FINANCE_SCOPED_UAT_START: undefined },
-    { MYOPS_FINANCE_SCOPED_UAT_END: '2026-12-04T00:00:00.001Z' }]) {
+    { VERCEL_BRANCH_URL: 'other.vercel.app' }]) {
     assert.equal(financeUatGrantActive({ ...env, ...override }, scope), false);
   }
 });
