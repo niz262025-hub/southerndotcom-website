@@ -438,7 +438,16 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
     const clientData = await rpc(admin, 'myops_get_app_client', { p_app_id: appId });
     if (!clientData?.enabled) { if (endpoint === 'redeem') traceRedeem(req, 'app_client_rejected', 401); return reply(401, { error: 'Application request is not authorized.' }); }
     const keyVersion = req.headers['x-myops-key-version'];
-    const publicKey = keyVersion === 'next' ? clientData.public_key_next : keyVersion === 'current' ? clientData.public_key_current : null;
+    let publicKey = keyVersion === 'next' ? clientData.public_key_next : keyVersion === 'current' ? clientData.public_key_current : null;
+    if (keyVersion === 'staging-extra'
+        && env.VERCEL_ENV === 'preview'
+        && env.MYOPS_ENVIRONMENT === 'staging'
+        && project === 'https://wengxxiqwtosirealghx.supabase.co'
+        && env.MYOPS_OPSFLOW_STAGING_EXTRA_KEY === 'true'
+        && appId === 'opsflow' && clientData.product_slug === 'opsflow'
+        && organizationBindingEnabled(env, 'opsflow')) {
+      publicKey = await rpc(admin, 'myops_get_opsflow_staging_extra_key', {});
+    }
     const path = `/api/app/${endpoint}`;
     const message = canonicalRequest('POST', path, appId, String(keyVersion), timestamp, nonce, body);
     if (!verifyAppSignature(publicKey, signature, message)) {
@@ -452,6 +461,9 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
       p_app_id: appId, p_nonce_hash: nonceHash,
     });
     if (!nonceAccepted) { if (endpoint === 'redeem') traceRedeem(req, 'nonce_rejected', 401); return reply(401, { error: 'Application request is not authorized.' }); }
+    if (keyVersion === 'staging-extra') {
+      console.info('myops_staging_signing_key_accepted', { appId, endpoint, keyVersion });
+    }
     if (endpoint === 'redeem') traceRedeem(req, 'authentication_passed', 200);
     return { admin, appId, clientData, body, reply };
   }
