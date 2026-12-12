@@ -40,7 +40,7 @@ export function AuthPortal({ mode, production = false }) {
         .catch((error) => setMessage(error.message)).finally(() => setBusy(false));
     } else if (mode === 'dashboard' || mode === 'reset') {
       setBusy(true);
-      request('account').then((data) => { setAccount(data); setAccountType(data.profile?.account_type || 'business'); if(data.trialAvailable&&!data.lifetime&&!production) request('trial_status').then(setTrialInfo).catch(error=>setMessage(error.message)); }).catch((error) => {
+      request('account').then((data) => { setAccount(data); setAccountType(data.profile?.account_type || 'business'); if(data.trialAvailable&&!data.lifetime&&!data.platformOwnerAccess&&!production) request('trial_status').then(setTrialInfo).catch(error=>setMessage(error.message)); }).catch((error) => {
         if (error.status === 401) window.location.replace('/login');
         else setMessage(error.message);
       }).finally(() => setBusy(false));
@@ -77,7 +77,7 @@ export function AuthPortal({ mode, production = false }) {
       setMessage(result.message);
       const updatedAccount = await request('account');
       setAccount(updatedAccount);
-      if (updatedAccount.trialAvailable && !updatedAccount.lifetime) setTrialInfo(await request('trial_status'));
+      if (updatedAccount.trialAvailable && !updatedAccount.lifetime && !updatedAccount.platformOwnerAccess) setTrialInfo(await request('trial_status'));
       else setTrialInfo(null);
     } catch(error){setMessage(error.message);}
     finally{setBusy(false);}
@@ -123,19 +123,20 @@ export function AuthPortal({ mode, production = false }) {
           {account.profile && <p>{account.profile.display_name} · {account.profile.account_type === 'business' ? 'Business' : 'Personal'}</p>}
           <p>Open applications from the <a href="/">MYOPS homepage</a>; access is checked by the server on every launch.</p>
           <section id="subscription" aria-labelledby="subscription-title">
-            <h2 id="subscription-title">Billing and subscriptions</h2>
-            {!production && <button type="button" className="btn btn-secondary" disabled={busy} onClick={checkSandboxPayment}>Verify sandbox payment</button>}
+            <h2 id="subscription-title">{account.platformOwnerAccess ? "Platform Owner" : "Billing and subscriptions"}</h2>
+            {account.platformOwnerAccess && <dl><dt>Entitlement</dt><dd>Permanent Access</dd><dt>Subscription expiry</dt><dd>Not Applicable</dd><dt>Payment</dt><dd>Not Required</dd><dt>Trial restrictions and transaction quota</dt><dd>Not Applicable</dd></dl>}
+            {!production && !account.platformOwnerAccess && <button type="button" className="btn btn-secondary" disabled={busy} onClick={checkSandboxPayment}>Verify sandbox payment</button>}
             {account.products ? (
               <ul>
                 {Object.entries(productLabels).map(([slug, label]) => (
                   <li id={`subscription-${slug}`} key={slug}>
-                    {label}: {!account.lifetime && account.products[slug]==='active' && trialInfo?.trial.status==='active' && trialInfo.availableApps.includes(slug) ? 'Free trial active' : ({ active: 'Active subscription', none: 'No subscription', coming_soon: 'Coming soon' })[account.products[slug]] || 'Status unavailable'}
-                    {account.products[slug] === 'none' && <> — <a className="btn btn-secondary" href="/#founders" onClick={jumpToFounders}>View MYOPS plans and pricing</a></>}
+                    {label}: {account.platformOwnerAccess && account.products[slug] === 'active' ? 'Permanent Access' : !account.lifetime && account.products[slug]==='active' && trialInfo?.trial.status==='active' && trialInfo.availableApps.includes(slug) ? 'Free trial active' : ({ active: 'Active subscription', none: 'No subscription', coming_soon: 'Coming soon' })[account.products[slug]] || 'Status unavailable'}
+                    {!account.platformOwnerAccess && account.products[slug] === 'none' && <> — <a className="btn btn-secondary" href="/#founders" onClick={jumpToFounders}>View MYOPS plans and pricing</a></>}
                   </li>
                 ))}
               </ul>
             ) : <p>Subscription status is currently unavailable.</p>}
-            {!production && account.trialAvailable && !account.lifetime && <section aria-labelledby="trial-title">
+            {!production && account.trialAvailable && !account.lifetime && !account.platformOwnerAccess && <section aria-labelledby="trial-title">
               <h3 id="trial-title">7 Days Free</h3>
               <p>RM0 for 7 × 24 hours from activation. No payment card, automatic charge or renewal. One trial per eligible account/company; 1 user and 1 company. Your data is kept after expiry.</p>
               <p>Staging UAT apps: {trialInfo?.availableApps.map(product=>productLabels[product]).join(', ') || 'Checking availability…'}. Other applications are not included yet.</p>
@@ -151,8 +152,8 @@ export function AuthPortal({ mode, production = false }) {
               </> : <p>Checking trial eligibility…</p>}
               <p>MYOPS plans: Single App · Duo · Triple · All Apps. View current prices on the MYOPS pricing page. New paid checkout is not enabled by this trial test.</p>
             </section>}
-            {account.lifetime && <p>Founders 100 lifetime access: active (all current and future MYOPS apps).</p>}
-            <p>{production ? 'View subscription availability and pricing on the MYOPS homepage. Access is granted after payment verification.' : 'Preview payments use the ToyyibPay sandbox only. Application access is granted only after the server confirms a verified payment or active subscription.'}</p>
+            {account.lifetime && !account.platformOwnerAccess && <p>Founders 100 lifetime access: active (all current and future MYOPS apps).</p>}
+            {!account.platformOwnerAccess && <p>{production ? 'View subscription availability and pricing on the MYOPS homepage. Access is granted after payment verification.' : 'Preview payments use the ToyyibPay sandbox only. Application access is granted only after the server confirms a verified payment or active subscription.'}</p>}
           </section>
           <p>Applications open through your MYOPS login. This site signs you out after 15 minutes of inactivity.</p>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={logout}>Log keluar semua aplikasi</button>

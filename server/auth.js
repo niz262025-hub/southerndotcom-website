@@ -817,7 +817,8 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         profile.has_logo = true;
         profile.logo_url = await profileLogoUrl(client, identity.user);
       }
-      return reply(200, { email: identity.user.email, profile, ...(trialAppsForEnvironment(env).length ? { trialAvailable: true } : {}), products: entitlements?.products ?? null, lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
+      const platformOwnerAccess = env.MYOPS_ENABLE_PLATFORM_ADMIN === 'true' && isPlatformAdmin(identity.user.id, env);
+      return reply(200, { email: identity.user.email, profile, ...(platformOwnerAccess ? { platformOwnerAccess: true } : {}), ...(trialAppsForEnvironment(env).length ? { trialAvailable: true } : {}), products: entitlements?.products ?? null, lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
     } catch {
       // Never log SDK errors, credentials, request bodies, cookies or callback codes.
       return reply(500, { error: 'Authentication request failed. Please try again.' });
