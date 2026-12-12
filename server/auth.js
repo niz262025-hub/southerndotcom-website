@@ -6,7 +6,8 @@ import { createClient } from '@supabase/supabase-js';
 import { profileFields, descriptiveProfile } from './profile-fields.js';
 import { changeProfileLogo, decodeLogo, ownedLogoPath, profileLogoUrl } from './profile-logo.js';
 import { commercialGateApplies, isCommerciallyReleased, commercialCatalog, unreleasedProductStates } from './commercial-availability.js';
-import { createAppAccess, loadCurrentEntitlements, organizationBindingEnabled } from './app-access.js';
+import { financeUatGrantActive, financeUatOrganization } from './finance-scoped-uat.js';
+import { createAppAccess, loadCurrentEntitlements, loadScopedUatProducts, organizationBindingEnabled } from './app-access.js';
 import { createPayments, paymentGateway } from './payments.js';
 import { PRODUCT_SLUGS, hasLifetime, resolveProductStates, isPlatformAdmin } from './entitlements.js';
 
@@ -235,11 +236,13 @@ async function loadEntitlements(client, userId, now, env = {}, clientFactory = c
   if (stagingKey) {
     // Subscription rows remain private to organization admins. Resolve only the verified user's access server-side.
     const admin = clientFactory(project, stagingKey, { auth: { persistSession: false, autoRefreshToken: false } });
-    const [products, lifetime] = await Promise.all([
+    const [products, lifetime, scopedUat] = await Promise.all([
       loadCurrentEntitlements(admin, userId, now, env),
+      // Keep this staging result separate until the underlying entitlement reads succeed.
       client.from('myops_lifetime_entitlements').select('user_id,scope,status').eq('user_id', userId),
+      loadScopedUatProducts(admin, userId, now, env),
     ]);
-    return products ? { products, lifetime: hasLifetime(userId, lifetime.error ? [] : lifetime.data || []) } : null;
+    return products ? { products: { ...products, ...scopedUat }, lifetime: hasLifetime(userId, lifetime.error ? [] : lifetime.data || []) } : null;
   }
   const [catalog, subscriptions, grants, lifetime] = await Promise.all([
     client.from('myops_products').select('slug,launch_status'),
@@ -720,7 +723,8 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       if (action === 'launch') {
         if (typeof body.product !== 'string' || !SLUG.test(body.product)) return reply(400, { error: 'Unknown product.' });
-        if (commercialGateApplies(env) && !isCommerciallyReleased(env, body.product)) {
+        if (commercialGateApplies(env) && !isCommerciallyReleased(env, body.product)
+            && !(financeUatGrantActive(env, { userId: identity.user.id, organizationId: financeUatOrganization, product: body.product }))) {
           return reply(403, { error: 'This application is coming soon.' });
         }
         const bound = organizationBindingEnabled(env, body.product);
