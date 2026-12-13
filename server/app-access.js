@@ -1,5 +1,5 @@
 import { commercialCatalog, commercialGateApplies, isCommerciallyReleased } from './commercial-availability.js';
-import { financeUatEntitled, financeUatGrantActive, financeUatPreview, financeUatOrganization, financeUatUser, stagingUatDestinations } from './finance-scoped-uat.js';
+import { financeUatEntitled, financeUatGrantActive, financeUatPreview, scopedUatFixture, stagingUatDestinations } from './finance-scoped-uat.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
 import { consumeVerifiedTrialQuota } from './trial-quota.js';
 import { loadAppProfile } from './app-profile.js';
@@ -148,12 +148,13 @@ export async function loadCurrentEntitlements(client, userId, now, env = {}) {
 }
 
 export async function loadScopedUatProducts(client, userId, now, env) {
-  if (!financeUatPreview(env) || userId !== financeUatUser) return {};
+  const fixture = scopedUatFixture(env, userId, now);
+  if (!fixture) return {};
   const { data, error } = await client.from('myops_memberships').select('organization_id')
     .eq('user_id', userId).eq('status', 'active').limit(2);
-  if (error || data?.length !== 1 || data[0].organization_id !== financeUatOrganization) return {};
-  const entries = await Promise.all(Object.keys(stagingUatDestinations).map(async product => [
-    product, await loadOrganizationEntitlement(client, userId, financeUatOrganization, product, now, env),
+  if (error || data?.length !== 1 || data[0].organization_id !== fixture.organizationId) return {};
+  const entries = await Promise.all(fixture.products.map(async product => [
+    product, await loadOrganizationEntitlement(client, userId, fixture.organizationId, product, now, env),
   ]));
   return Object.fromEntries(entries.filter(([, entitlement]) => entitlement).map(([product]) => [product, 'active']));
 }
@@ -177,7 +178,7 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
   ]);
   if ([catalog, membership, subscriptions, grants].some(result => result.error)) return null;
   if (!membership.data?.some(row => row.organization_id === organizationId)) return false;
-  if (financeUatPreview(env) && userId === financeUatUser && Object.hasOwn(stagingUatDestinations, product)) {
+  if (scopedUatFixture(env, userId, now)?.products.includes(product)) {
     const scope = { userId, organizationId, product, now };
     if (!financeUatGrantActive(env, scope)) return false;
     const profile = await client.from('myops_profiles').select('account_type').eq('user_id', userId).maybeSingle();
@@ -252,7 +253,7 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
 
   async function issueTicket({ userId, product, loginSessionId, organizationId }) {
     const bound = organizationBindingEnabled(env, product);
-    const financeUat = bound && financeUatGrantActive(env, { userId, organizationId, product });
+    const financeUat = bound && financeUatGrantActive(env, { userId, organizationId, product, now: now() });
     if (commercialGateApplies(env) && !isCommerciallyReleased(env, product) && !financeUat) return { status: 403 };
     if (bound ? typeof organizationId !== 'string' || !SESSION_ID.test(organizationId) : organizationId !== undefined) return { status: 400 };
     if (bound) organizationId = organizationId.toLowerCase();
@@ -505,8 +506,10 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
       const allowOpspsUatProvisioning = bound && clientData.product_slug === 'opsp'
         && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
         && env.MYOPS_OPSPS_PROVISIONING_READY === 'true'
-        && redeemed.user_id === env.MYOPS_OPSPS_UAT_PROVISION_USER_ID
-        && redeemed.organization_id === env.MYOPS_OPSPS_UAT_PROVISION_ORGANIZATION_ID;
+        && ((redeemed.user_id === env.MYOPS_OPSPS_UAT_PROVISION_USER_ID
+          && redeemed.organization_id === env.MYOPS_OPSPS_UAT_PROVISION_ORGANIZATION_ID)
+          || (redeemed.user_id === env.MYOPS_OPSPS_ORG_B_UAT_USER_ID
+            && financeUatGrantActive(env, { userId: redeemed.user_id, organizationId: redeemed.organization_id, product: 'opsp', now: now() })));
       traceRedeem(req, 'redemption_succeeded', 200);
       return reply(200, {
         session_id: redeemed.session_id,
