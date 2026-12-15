@@ -1,6 +1,6 @@
 import { trialAction } from './trial-activation.js';
 import { serverServiceKey } from './service-key.js';
-import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
+import { loadEligibleTrial, trialAppsForEnvironment, rentalTrialWindow } from './trial-access.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { profileFields, descriptiveProfile } from './profile-fields.js';
@@ -386,7 +386,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       if (production && !productionAccountActions.includes(action)
           && !(action === 'admin_audit' && env.MYOPS_ENABLE_PLATFORM_ADMIN === 'true')
           && !(['launch', 'launch-options'].includes(action) && productionAppAccessEnabled)
-          && !(['trial_start','trial_status'].includes(action) && trialAppsForEnvironment(env).length)
+          && !(['trial_start','trial_status'].includes(action) && (trialAppsForEnvironment(env).length || rentalTrialWindow(env,now())))
           && !(action === 'checkout' && productionPaymentsEnabled)) {
         return reply(404, { error: 'This feature is not enabled.' });
       }
@@ -649,7 +649,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         return reply(200, { signedIn: true, email: identity.user.email, products: entitlements?.products ?? null, lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
       }
       if(action==='trial_start'||action==='trial_status') {
-        if(PROJECT!=='https://wengxxiqwtosirealghx.supabase.co'||!trialAppsForEnvironment(env).length) return reply(404,{error:'Trial is not enabled.'});
+        if(PROJECT!=='https://wengxxiqwtosirealghx.supabase.co'||!(trialAppsForEnvironment(env).length || rentalTrialWindow(env,now()))) return reply(404,{error:'Trial is not enabled.'});
         const trialKey=serverServiceKey(env.MYOPS_SERVICE_ROLE_KEY,PROJECT);
         if(!trialKey) return reply(503,{error:'Trial service is unavailable.'});
         const result=await trialAction({client:clientFactory(PROJECT,trialKey,{auth:{persistSession:false,autoRefreshToken:false}}),userId:identity.user.id,loginSessionId,action,body,env,now:now()});
@@ -811,7 +811,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         profile.has_logo = true;
         profile.logo_url = await profileLogoUrl(client, identity.user);
       }
-      return reply(200, { email: identity.user.email, profile, ...(trialAppsForEnvironment(env).length ? { trialAvailable: true } : {}), products: entitlements?.products ?? null, lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
+      return reply(200, { email: identity.user.email, profile, ...((trialAppsForEnvironment(env).length || (rentalTrialWindow(env,now()) && identity.user.id===env.MYOPS_OPSRENTAL_UAT_USER_ID)) ? { trialAvailable: true } : {}), products: entitlements?.products ?? null, lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
     } catch {
       // Never log SDK errors, credentials, request bodies, cookies or callback codes.
       return reply(500, { error: 'Authentication request failed. Please try again.' });

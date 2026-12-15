@@ -1,5 +1,5 @@
 import { commercialCatalog, commercialGateApplies, isCommerciallyReleased } from './commercial-availability.js';
-import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
+import { loadEligibleTrial, trialAppsForEnvironment, rentalTrialMember } from './trial-access.js';
 import { consumeVerifiedTrialQuota } from './trial-quota.js';
 import { loadAppProfile } from './app-profile.js';
 import { loadCentralProfile } from './central-profile.js';
@@ -188,7 +188,9 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
     now,
   })[product] === 'active';
   if (paid) return { access_mode: 'paid' };
-  if (!trialAppsForEnvironment(env).includes(product)) return false;
+  if (product==='opsrental') {
+    if (organizationId!==env.MYOPS_OPSRENTAL_UAT_ORGANIZATION_ID || !await rentalTrialMember(client,env,userId,now)) return false;
+  } else if (!trialAppsForEnvironment(env).includes(product)) return false;
   try {
     const trial = await loadEligibleTrial(client, userId, now, env);
     if (!trial || trial.organization_id !== organizationId || !catalog.data?.some(row => row.slug === product && row.launch_status === 'live')) return false;
