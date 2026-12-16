@@ -1,3 +1,4 @@
+import { opsflowUatGrantActive, opsflowUatEntitled } from './opsflow-scoped-uat.js';
 import { commercialCatalog, commercialGateApplies, isCommerciallyReleased } from './commercial-availability.js';
 import { financeUatEntitled, financeUatGrantActive, financeUatPreview, financeUatOrganization, financeUatUser, stagingUatDestinations } from './finance-scoped-uat.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
@@ -148,11 +149,14 @@ export async function loadCurrentEntitlements(client, userId, now, env = {}) {
 }
 
 export async function loadScopedUatProducts(client, userId, now, env) {
-  if (!financeUatPreview(env) || userId !== financeUatUser) return {};
+  const finance = financeUatPreview(env) && userId === financeUatUser;
+  const flow = opsflowUatGrantActive(env, { userId, organizationId: financeUatOrganization, product: 'opsflow' }, now);
+  if (!finance && !flow) return {};
   const { data, error } = await client.from('myops_memberships').select('organization_id')
     .eq('user_id', userId).eq('status', 'active').limit(2);
   if (error || data?.length !== 1 || data[0].organization_id !== financeUatOrganization) return {};
-  const entries = await Promise.all(Object.keys(stagingUatDestinations).map(async product => [
+  const products = finance ? Object.keys(stagingUatDestinations) : ['opsflow'];
+  const entries = await Promise.all(products.map(async product => [
     product, await loadOrganizationEntitlement(client, userId, financeUatOrganization, product, now, env),
   ]));
   return Object.fromEntries(entries.filter(([, entitlement]) => entitlement).map(([product]) => [product, 'active']));
@@ -177,6 +181,15 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
   ]);
   if ([catalog, membership, subscriptions, grants].some(result => result.error)) return null;
   if (!membership.data?.some(row => row.organization_id === organizationId)) return false;
+  const opsflowScope = { userId, organizationId, product, now };
+  if (opsflowUatGrantActive(env, opsflowScope, now)) {
+    const profile = await client.from('myops_profiles').select('account_type').eq('user_id', userId).maybeSingle();
+    if (profile.error) return null;
+    return opsflowUatEntitled(env, opsflowScope, {
+      catalog: catalog.data ?? [], membership: membership.data ?? [],
+      grants: grants.data ?? [], profile: profile.data,
+    }) ? { access_mode: 'paid' } : false;
+  }
   if (financeUatPreview(env) && userId === financeUatUser && Object.hasOwn(stagingUatDestinations, product)) {
     const scope = { userId, organizationId, product, now };
     if (!financeUatGrantActive(env, scope)) return false;
@@ -253,7 +266,8 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
   async function issueTicket({ userId, product, loginSessionId, organizationId }) {
     const bound = organizationBindingEnabled(env, product);
     const financeUat = bound && financeUatGrantActive(env, { userId, organizationId, product });
-    if (commercialGateApplies(env) && !isCommerciallyReleased(env, product) && !financeUat) return { status: 403 };
+    const opsflowUat = bound && opsflowUatGrantActive(env, { userId, organizationId, product });
+    if (commercialGateApplies(env) && !isCommerciallyReleased(env, product) && !financeUat && !opsflowUat) return { status: 403 };
     if (bound ? typeof organizationId !== 'string' || !SESSION_ID.test(organizationId) : organizationId !== undefined) return { status: 400 };
     if (bound) organizationId = organizationId.toLowerCase();
     if (!configured(env) || !PRODUCT.test(product) || !USER_ID.test(String(loginSessionId))) return null;
