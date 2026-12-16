@@ -30,3 +30,13 @@ export function opsflowUatEntitled(env, scope, { catalog, membership, grants, pr
     && grants.some(row => row.organization_id === scope.organizationId && row.product_slug === 'opsflow')
     && catalog.some(row => row.slug === 'opsflow' && row.launch_status === 'live');
 }
+
+// A provisioning claim is distinct from descriptive profile labels and is
+// permitted only by the verified staff entitlement on this exact scoped Preview.
+export function opsflowStaffProvisioningAllowed(env,scope,entitlement) {
+  return entitlement?.uat_workspace_role==='staff'
+    && env.MYOPS_OPSFLOW_UAT_STAFF_PROVISIONING==='true'
+    && env.MYOPS_OPSFLOW_UAT_PROVISION_USER_ID===scope.userId
+    && env.MYOPS_OPSFLOW_UAT_PROVISION_ORGANIZATION_ID===scope.organizationId
+    && opsflowUatGrantActive(env,scope,scope.now);
+}

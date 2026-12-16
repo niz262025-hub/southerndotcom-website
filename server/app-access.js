@@ -1,4 +1,4 @@
-import { opsflowUatGrantActive, opsflowUatEntitled } from './opsflow-scoped-uat.js';
+import { opsflowUatGrantActive, opsflowUatEntitled, opsflowStaffProvisioningAllowed } from './opsflow-scoped-uat.js';
 import { commercialCatalog, commercialGateApplies, isCommerciallyReleased } from './commercial-availability.js';
 import { financeUatEntitled, financeUatGrantActive, financeUatPreview, financeUatOrganization, financeUatUser, stagingUatDestinations } from './finance-scoped-uat.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
@@ -188,7 +188,7 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
     return opsflowUatEntitled(env, opsflowScope, {
       catalog: catalog.data ?? [], membership: membership.data ?? [],
       grants: grants.data ?? [], profile: profile.data,
-    }) ? { access_mode: 'paid' } : false;
+    }) ? { access_mode: 'paid', uat_workspace_role: 'staff' } : false;
   }
   if (financeUatPreview(env) && userId === financeUatUser && Object.hasOwn(stagingUatDestinations, product)) {
     const scope = { userId, organizationId, product, now };
@@ -524,10 +524,10 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
         && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
         && redeemed.user_id === env.MYOPS_FINANCE_UAT_PROVISION_USER_ID
         && redeemed.organization_id === env.MYOPS_FINANCE_UAT_PROVISION_ORGANIZATION_ID;
-      const allowFlowUatProvisioning = bound && clientData.product_slug === 'opsflow'
-        && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
-        && redeemed.user_id === env.MYOPS_OPSFLOW_UAT_PROVISION_USER_ID
-        && redeemed.organization_id === env.MYOPS_OPSFLOW_UAT_PROVISION_ORGANIZATION_ID;
+      const allowFlowUatProvisioning = bound && opsflowStaffProvisioningAllowed(env, {
+        userId: redeemed.user_id, organizationId: redeemed.organization_id,
+        product: clientData.product_slug, now: now(),
+      }, entitled);
       const allowOpspsUatProvisioning = bound && clientData.product_slug === 'opsp'
         && env.VERCEL_ENV === 'preview' && env.MYOPS_ENVIRONMENT === 'staging'
         && env.MYOPS_OPSPS_PROVISIONING_READY === 'true'
@@ -539,6 +539,7 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
         user_ref: userRef(env.MYOPS_APP_USER_REF_SECRET, appId, redeemed.user_id),
         product: clientData.product_slug,
         ...(bound ? { organization_id: redeemed.organization_id } : {}),
+        ...(allowFlowUatProvisioning ? { uat_workspace_role: 'staff' } : {}),
         ...(onboardingProfile !== undefined ? { onboarding_profile: (allowFinanceUatProvisioning || allowFlowUatProvisioning || allowOpspsUatProvisioning) && onboardingProfile
           ? { ...onboardingProfile, uat_workspace_provisioning: true } : onboardingProfile } : {}),
         idle_seconds: APP_IDLE_MS / 1000,
