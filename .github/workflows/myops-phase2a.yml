@@ -8,6 +8,7 @@ on:
       - recovery/phase1b-security-ui
       - fix/myops-logout-retry
       - feature/myops-central-auth-foundation
+      - 'work2a/v78-ci-central-rental'
   workflow_dispatch:
 
 permissions:
