@@ -50,7 +50,8 @@
   "git": {
     "deploymentEnabled": {
       "main": false,
-      "fix/central-build-dependency-audit": false
+      "fix/central-build-dependency-audit": false,
+      "work2a/v78-ci-central-rental": false
     }
   }
 }
