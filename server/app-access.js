@@ -1,5 +1,5 @@
 import { commercialCatalog, commercialGateApplies, isCommerciallyReleased } from './commercial-availability.js';
-import { loadEligibleTrial, trialAppsForEnvironment, rentalTrialMember } from './trial-access.js';
+import { loadEligibleTrial, trialAppsForEnvironment, rentalTrialScope, loadRentalTrialRecord } from './trial-access.js';
 import { consumeVerifiedTrialQuota } from './trial-quota.js';
 import { loadAppProfile } from './app-profile.js';
 import { loadCentralProfile } from './central-profile.js';
@@ -135,8 +135,11 @@ async function loadEntitlementSnapshot(client, userId, now, env = {}) {
     trial, trialApps: trialAppsForEnvironment(env),
     now,
   };
+  const products = resolveProductStates({ ...inputs, trial, trialApps: trialAppsForEnvironment(env) });
+  // Scoped active trial only; never mark the catalog commercially released or paid.
+  if (trial && rentalTrialScope(env,now,userId,trial.organization_id)) products.opsrental='active';
   return {
-    products: resolveProductStates({ ...inputs, trial, trialApps: trialAppsForEnvironment(env) }),
+    products,
     paidProducts: resolveProductStates({ ...inputs, trial: null, trialApps: [] }),
     trial,
   };
@@ -189,10 +192,11 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
   })[product] === 'active';
   if (paid) return { access_mode: 'paid' };
   if (product==='opsrental') {
-    if (organizationId!==env.MYOPS_OPSRENTAL_UAT_ORGANIZATION_ID || !await rentalTrialMember(client,env,userId,now)) return false;
+    if (!rentalTrialScope(env,now,userId,organizationId)) return false;
   } else if (!trialAppsForEnvironment(env).includes(product)) return false;
   try {
-    const trial = await loadEligibleTrial(client, userId, now, env);
+    const trial = product==='opsrental' ? await loadRentalTrialRecord(client,userId,now,env) : await loadEligibleTrial(client, userId, now, env);
+    if (product==='opsrental' && (!trial || trial.status!=='active' || Date.parse(trial.expires_at)<=now)) return false;
     if (!trial || trial.organization_id !== organizationId || !catalog.data?.some(row => row.slug === product && row.launch_status === 'live')) return false;
     return { access_mode: 'trial', trial: { id: trial.id, expires_at: trial.expires_at, policy_version: trial.policy_version } };
   } catch {
@@ -248,7 +252,8 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
 
   async function issueTicket({ userId, product, loginSessionId, organizationId, rentalUat = false }) {
     const scopedUat = rentalUat && organizationBindingEnabled(env, product) && Boolean(organizationId) &&
-      opsRentalUatEligible(env, { userId, organizationId, product, now: now() });
+      (opsRentalUatEligible(env, { userId, organizationId, product, now: now() })
+        || (product==='opsrental' && rentalTrialScope(env,now(),userId,organizationId)));
     if (commercialGateApplies(env) && !isCommerciallyReleased(env, product) && !scopedUat) return { status: 403 };
     const bound = organizationBindingEnabled(env, product);
     if (bound ? typeof organizationId !== 'string' || !SESSION_ID.test(organizationId) : organizationId !== undefined) return { status: 400 };
@@ -270,6 +275,9 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
     if (bound) {
       const entitled = await loadOrganizationEntitlement(admin, userId, organizationId, product, now(), env);
       if (!entitled) return { status: entitled === false ? 403 : 503 };
+      if (product==='opsrental' && scopedUat && !isCommerciallyReleased(env,product)
+        && !opsRentalUatEligible(env,{userId,organizationId,product,now:now()})
+        && entitled.access_mode!=='trial') return {status:403};
     }
     const ticket = randomBytes(32).toString('base64url');
     const inserted = await rpc(admin, bound ? 'myops_issue_org_app_ticket' : 'myops_issue_app_ticket', {
