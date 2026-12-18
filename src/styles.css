@@ -1316,3 +1316,37 @@ select {
 .founders-promo .pricing-cards-four .price-card-highlight { border: 2px solid #a365d6; background: #faf6ff; }
 @media (max-width: 1100px) { .founders-promo .pricing-cards-four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 680px) { .founders-promo .pricing-trial-feature .price-card-featured { display: flex; flex-direction: column; align-items: flex-start; padding: 22px; } .founders-promo .pricing-trial-feature .price-card-featured ul { display: block; } .founders-promo .pricing-cards-four { grid-template-columns: 1fr; } .founders-promo .pricing-cards-four .price-card-plan { min-height: 0; } }
+
+/* Work 1A public commercial display only; do not affect account/session components. */
+.solution-tile .public-commercial-status,
+.product-detail-wrap .public-commercial-status,
+.pricing-app-availability .public-commercial-status {
+  position: static;
+  display: inline-block;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.solution-tile .public-commercial-status { margin-right: 12px; }
+.product-detail-wrap .product-action { position: static; width: auto; }
+.pricing-app-availability {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding: 0;
+  margin: 12px 0 26px;
+  list-style: none;
+}
+.pricing-app-availability > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #dddce5;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.pricing-app-availability .public-commercial-status { margin: 0; }
+@media (max-width: 900px) { .pricing-app-availability { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .pricing-app-availability { grid-template-columns: 1fr; } }

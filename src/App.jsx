@@ -1,7 +1,9 @@
 import PropTypes from 'prop-types';
 import { AccountPreview } from './AccountPreview';
 import { AuthPortal } from './AuthPortal';
-import { AuthNav, ProductAction, SessionProvider } from './session';
+import { AuthNav, SessionProvider } from './session';
+import { PublicProductAction, PublicProductStatus, PublicTrialNotice } from './PublicCommercial';
+import { PUBLIC_SUBSCRIPTION_NOTICE } from './publicAvailability';
 import { FoundersPromo } from './FoundersPromo';
 import { AdminAudit } from './AdminAudit';
 import { useEffect, useState } from 'react';
@@ -63,7 +65,7 @@ const products = [
     art: 'opshr',
     href: '/solutions/opshr',
     badgeFormat: 'svg',
-    summary: 'Employee records with MYOPS access. Live UAT; other HR modules are in development.',
+    summary: 'Employee records and HR workflows (commercial release pending).',
   },
   {
     "slug": "opsrental",
@@ -75,7 +77,7 @@ const products = [
     "icon": "RN",
     "accent": "purple",
     "art": "opsrental",
-    "href": "https://opsrental.myops.com.my",
+    "href": "/solutions/opsrental",
     "summary": "Manage rentals, agreements, payments and maintenance tickets."
   },
   {
@@ -166,6 +168,18 @@ const faqItems = [
     a: 'MYOPS is positioned for businesses operating in the Malaysian market and supports workflow, marketplace and financial operations in a single platform ecosystem.',
   },
   {
+    q: 'Can I start a free trial now?',
+    a: 'Free trials are not open on the public MYOPS website yet. When an eligible trial opens, it runs for 168 hours (7 days) from activation, with 30 counted operations per application. Account registration does not activate a trial.',
+  },
+  {
+    q: 'Can I buy a subscription now?',
+    a: PUBLIC_SUBSCRIPTION_NOTICE,
+  },
+  {
+    q: 'How do I access an available application?',
+    a: 'Sign in to your central MYOPS account and use its authorized application launch. Coming Soon applications cannot be opened or purchased.',
+  },
+  {
     q: 'How do I contact the team?',
     a: 'Use the contact page, email southerndotcom8@gmail.com or call 012-271 9377 for direct support and business enquiries.',
   },
@@ -201,6 +215,7 @@ const routes = {
   '/solutions/opsfinance': SolutionPage,
   '/solutions/opsflow': SolutionPage,
   '/solutions/opshr': SolutionPage,
+  '/solutions/opsrental': SolutionPage,
   '/solutions/business-website-application-development': BusinessWebsiteDevelopmentPage,
   '/services/web-and-business-applications': BusinessWebsiteDevelopmentPage,
   '/pricing': PricingPage,
@@ -248,6 +263,14 @@ const pageMeta = {
     description: 'OpsFlow helps retailers manage point-of-sale transactions, purchases, inventory and daily cash flow.',
     ogTitle: 'OpsFlow | MYOPS',
     ogDescription: 'Retail POS, inventory and purchasing in one MYOPS application.',
+  },
+  '/solutions/opshr': {
+    title: 'OpsHR | MYOPS', description: 'Explore planned employee records and HR workflows.',
+    ogTitle: 'OpsHR | MYOPS', ogDescription: 'Employee management and HR workflows in MYOPS.'
+  },
+  '/solutions/opsrental': {
+    title: 'OpsRental | MYOPS', description: 'Explore planned property and tenancy management workflows.',
+    ogTitle: 'OpsRental | MYOPS', ogDescription: 'Property and tenancy management in MYOPS.'
   },
   '/solutions/business-website-application-development': {
     title: 'Business Website & Application Development | MYOPS',
@@ -571,7 +594,7 @@ function LandingPage() {
                 <p className="product-desc">
                   {product.summary}
                 </p>
-                <ProductAction product={product} />
+                <PublicProductAction product={product} />
               </article>
             ))}
           </div>
@@ -663,17 +686,17 @@ function LandingPage() {
   );
 }
 
-function SolutionsPage() {
+export function SolutionsPage() {
   return (
     <PageShell pageClass="page-shell-plain">
       <section className="page-hero">
         <div className="container solutions-showcase">
           <div className="solutions-intro">
-            <SectionIntro
-              label="Solutions"
-              title="A connected ecosystem for modern business operations"
-              text="Each MYOPS product supports a distinct operating need while staying connected to the same business layer. Our Southern Dotcom development service complements the MYOPS product suite with bespoke web and application build support."
-            />
+            <div className="section-intro">
+              <span className="eyebrow">Solutions</span>
+              <h1>A connected ecosystem for modern business operations</h1>
+              <p>Each MYOPS product supports a distinct operating need. Southern Dotcom also offers bespoke web and application development.</p>
+            </div>
             <div className="inline-actions">
               <a href="/contact" className="btn btn-primary">Get a Quote</a>
               <a href="/solutions/business-website-application-development" className="btn btn-secondary">Explore Services</a>
@@ -689,7 +712,8 @@ function SolutionsPage() {
                 </div>
                 <h3>{product.name}</h3>
                 <p>{product.summary}</p>
-                {product.comingSoon ? <span className="text-link">Coming Soon</span> : <a href={product.href} className="text-link">Learn more →</a>}
+                <PublicProductStatus product={product} />
+                {product.href && <a href={product.href} className="text-link" aria-label={'Learn more about ' + product.name}>Learn more →</a>}
               </article>
             ))}
             <article className="solution-tile service-tile">
@@ -708,7 +732,7 @@ function SolutionsPage() {
   );
 }
 
-function ProductDetailPage({ name, accent, summary, bullets, ctaLabel, ctaHref }) {
+function ProductDetailPage({ product, name, accent, summary, bullets }) {
   return (
     <PageShell pageClass="page-shell-plain">
       <section className="page-hero">
@@ -718,7 +742,7 @@ function ProductDetailPage({ name, accent, summary, bullets, ctaLabel, ctaHref }
             <h1>{name}</h1>
             <p>{summary}</p>
             <div className="inline-actions">
-              <a href={ctaHref} className="btn btn-primary">{ctaLabel}</a>
+              <PublicProductAction product={product} />
               <a href="/solutions" className="btn btn-secondary">Back to solutions</a>
             </div>
           </div>
@@ -743,50 +767,47 @@ ProductDetailPage.propTypes = {
   accent: PropTypes.string.isRequired,
   summary: PropTypes.string.isRequired,
   bullets: PropTypes.arrayOf(PropTypes.string).isRequired,
-  ctaLabel: PropTypes.string.isRequired,
-  ctaHref: PropTypes.string.isRequired,
+  product: PropTypes.shape({slug: PropTypes.string.isRequired, comingSoon: PropTypes.bool}).isRequired,
 };
 
-function SolutionPage({ route }) {
+export function SolutionPage({ route }) {
   const product = products.find((item) => item.href === route || item.slug === route.replace('/solutions/', '')) || products[0];
 
   const solutionMeta = {
     opshr: {
       name: 'OpsHR',
       accent: 'teal',
-      summary: 'Employee management is available for Live UAT through your MYOPS account. Attendance, leave, payroll, documents and reports are in development.',
+      summary: 'Employee management and HR workflows are being prepared for commercial release. Attendance, leave, payroll, documents and reporting are in development.',
       bullets: ['Create and update employee profiles', 'Department, designation and employment status', 'Central MYOPS login and subscription access', 'Personal and company data isolation'],
-      ctaLabel: 'Open MYOPS Account',
-      ctaHref: '/account',
     },
     opsp: {
       name: 'OpsPS',
       accent: 'pink',
       summary: 'OpsPS supports product, trip, order and customer operations with clear operational execution and service coordination.',
       bullets: ['Orders and product coordination', 'Customer and trip workflow visibility', 'Service operations oversight', 'Operational reporting and simple follow-up'],
-      ctaLabel: 'Contact OpsPS',
-      ctaHref: '/contact',
     },
     opsfinance: {
       name: 'OpsFinance',
       accent: 'purple',
       summary: 'OpsFinance helps teams bring financial clarity into day-to-day business operations and accountability.',
       bullets: ['Accounting and financial visibility', 'Expense and control tracking', 'Operational accountability', 'Reporting aligned to business activity'],
-      ctaLabel: 'Open OpsFinance',
-      ctaHref: 'https://app.myops.com.my/',
+    },
+    opsrental: {
+      name: 'OpsRental',
+      accent: 'purple',
+      summary: 'OpsRental is being prepared to support property and tenancy management in MYOPS.',
+      bullets: ['Property and tenancy records', 'Rental agreements', 'Payment tracking', 'Maintenance requests'],
     },
     opsflow: {
       name: 'OpsFlow',
       accent: 'blue',
       summary: 'OpsFlow helps retailers manage sales, purchases, inventory and cash flow in one application.',
       bullets: ['Retail point of sale', 'Purchases and supplier orders', 'Stock and inventory tracking', 'Sales and cash flow reporting'],
-      ctaLabel: 'Discuss OpsFlow',
-      ctaHref: '/contact',
     },
   };
 
   const current = solutionMeta[product.slug] || solutionMeta.opsp;
-  return <ProductDetailPage {...current} />;
+  return <ProductDetailPage product={product} {...current} />;
 }
 
 SolutionPage.propTypes = {
@@ -833,31 +854,33 @@ const routePageMap = {
   '/solutions/opsfinance': () => <SolutionPage route="/solutions/opsfinance" />,
   '/solutions/opsflow': () => <SolutionPage route="/solutions/opsflow" />,
   '/solutions/opshr': () => <SolutionPage route="/solutions/opshr" />,
+  '/solutions/opsrental': () => <SolutionPage route="/solutions/opsrental" />,
   '/solutions/business-website-application-development': () => <BusinessWebsiteDevelopmentPage />,
   '/services/web-and-business-applications': () => <BusinessWebsiteDevelopmentPage />,
 };
 
-function PricingPage() {
+export function PricingPage() {
   const plans = [
-    { name: '7 Days Free', price: 'RM0', period: '7 days', tag: 'Free trial', summary: 'Explore eligible MYOPS applications for seven days.', cta: 'Contact Us', features: ['Seven-day trial', 'Eligible MYOPS apps', 'No automatic renewal'] },
-    { name: 'Single App', price: 'RM19.90', period: '/month', tag: 'One application', summary: 'Choose one MYOPS application for your business.', cta: 'Enquire Now', features: ['One selected app', 'MYOPS central account', 'Manual activation'] },
-    { name: 'Duo', price: 'RM29.90', period: '/month', tag: 'Two applications', summary: 'Combine two MYOPS applications in one plan.', cta: 'Enquire Now', features: ['Two selected apps', 'MYOPS central account', 'Manual activation'] },
-    { name: 'Triple', price: 'RM39.90', period: '/month', tag: 'Three applications', summary: 'Connect three MYOPS applications.', cta: 'Enquire Now', features: ['Three selected apps', 'MYOPS central account', 'Manual activation'] },
-    { name: 'All Apps', price: 'RM49.90', period: '/month', tag: 'Best value', summary: 'Access all eligible MYOPS applications as they become available. OpsHub excluded.', cta: 'Enquire Now', highlight: true, features: ['All eligible available MYOPS apps', 'MYOPS central account', 'Manual activation'] },
+    { name: 'Single App', price: 'RM19.90', period: '/month', tag: 'One application', summary: 'Planned access to one eligible released application.', features: ['One selected app', 'MYOPS central account', 'Activation not yet open'] },
+    { name: 'Duo', price: 'RM29.90', period: '/month', tag: 'Two applications', summary: 'Planned access to two eligible released applications.', features: ['Two selected apps', 'MYOPS central account', 'Activation not yet open'] },
+    { name: 'Triple', price: 'RM39.90', period: '/month', tag: 'Three applications', summary: 'Planned access to three eligible released applications.', features: ['Three selected apps', 'MYOPS central account', 'Activation not yet open'] },
+    { name: 'All Apps', price: 'RM49.90', period: '/month', tag: 'All eligible apps', summary: 'Access all eligible MYOPS applications as they become available. OpsHub excluded.', highlight: true, features: ['All eligible available MYOPS apps', 'MYOPS central account', 'Activation not yet open'] },
   ];
 
   return (
     <PageShell pageClass="page-shell-plain">
       <section className="page-hero">
         <div className="container">
-          <SectionIntro
-            label="Pricing"
-            title="Simple, transparent MYOPS pricing"
-            text="Choose a plan that fits your business. All prices are in MYR; subscription activation is currently handled manually. No automatic card charges."
-          />
-          <div className="pricing-trial-strip"><div><span className="pricing-tag">Free Trial</span><h3>Try MYOPS for 7 days</h3><p>RM0 · Eligible applications only · No automatic renewal</p></div><a className="btn btn-secondary" href="/contact">Start Free Trial</a></div>
+          <div className="section-intro">
+            <span className="eyebrow">Pricing</span>
+            <h1>MYOPS pricing</h1>
+            <p>{PUBLIC_SUBSCRIPTION_NOTICE} Prices are in MYR.</p>
+          </div>
+          <div className="pricing-trial-feature"><PublicTrialNotice /></div>
+          <h3>Application availability</h3>
+          <ul className="pricing-app-availability">{products.map(product => <li key={product.slug}><span>{product.name}</span> <PublicProductStatus product={product} /></li>)}</ul>
           <div className="pricing-grid pricing-grid-refined pricing-grid-four">
-            {plans.filter((plan) => plan.price !== 'RM0').map((plan) => (
+            {plans.map((plan) => (
               <article key={plan.name} className={`pricing-card${plan.highlight ? ' highlight' : ''}`}>
                 <span className="pricing-tag">{plan.tag}</span>
                 <h3>{plan.name}</h3>
@@ -869,7 +892,7 @@ function PricingPage() {
                 <ul>
                   {plan.features.map((feature) => <li key={feature}>{feature}</li>)}
                 </ul>
-                <a href="/contact" className="btn btn-primary">{plan.cta}</a>
+                <button type="button" disabled className="btn btn-secondary">Checkout opening soon</button>
               </article>
             ))}
           </div>
@@ -975,7 +998,7 @@ function FaqPage() {
     <PageShell pageClass="page-shell-plain">
       <section className="page-hero">
         <div className="container narrow-content">
-          <SectionIntro label="FAQ" title="Frequently asked questions" text="Answers to common questions about MYOPS, our solutions and support paths." />
+          <div className="section-intro"><span className="eyebrow">FAQ</span><h1>Frequently asked questions</h1><p>Answers to common questions about MYOPS, our solutions and support paths.</p></div>
           <div className="faq-list">
             {faqItems.map((item) => (
               <details key={item.q} open>
@@ -1016,13 +1039,22 @@ function PDPAPage() {
     <PageShell pageClass="page-shell-plain">
       <section className="page-hero">
         <div className="container narrow-content legal-copy">
-          <SectionIntro label="PDPA" title="Personal Data Protection Act notice" text="This notice explains how MYOPS and Southern Dotcom Enterprise handle personal data in support of our website and business operations ecosystem." />
+          <div className="section-intro"><span className="eyebrow">PDPA</span><h1>Personal Data Protection Notice / Notis Perlindungan Data Peribadi</h1></div>
           <div className="legal-body">
-            <p>MYOPS is operated by Southern Dotcom Enterprise and may process personal data in connection with website access, service enquiries, customer communications, and business support requests.</p>
-            <p>Personal data may include contact details, communications records, operational information and technical information required to deliver the website and connected services.</p>
-            <p>We process personal data for legitimate business purposes such as service delivery, support administration, security, website operations and compliance with applicable legal obligations.</p>
-            <p>We retain personal data only as long as necessary to fulfil the purpose for which it was collected and to comply with relevant legal and business record requirements.</p>
-            <p>If you have concerns about your personal data or want to understand how your information is handled, contact southerndotcom8@gmail.com or call 012-271 9377.</p>
+            <section lang="en" aria-labelledby="pdpa-en">
+              <h2 id="pdpa-en">English</h2>
+              <p>Southern Dotcom Enterprise operates MYOPS. We may process personal information supplied by you during registration, account use, enquiries and support, and technical information from website and security logs.</p>
+              <p>Registration information includes your name, email, phone number, address and account type. Business accounts require company details, SSM registration number, company email and person-in-charge details. Required fields are necessary to process the account registration; an optional company logo is not required.</p>
+              <p>We use information to administer accounts, provide available services and support, maintain security and meet applicable legal obligations. Connected services and hosting or technical service providers may process information as needed for these purposes. See the <a href="/privacy">Privacy Policy</a> for further details.</p>
+              <p>Personal data is retained as necessary for its purpose and applicable obligations. You may request access, correction or information about processing, and withdrawal of consent where applicable, by contacting <a href="mailto:southerndotcom8@gmail.com">southerndotcom8@gmail.com</a> or <a href="tel:+60122719377">012-271 9377</a>.</p>
+            </section>
+            <section lang="ms" aria-labelledby="pdpa-ms">
+              <h2 id="pdpa-ms">Bahasa Melayu</h2>
+              <p>Southern Dotcom Enterprise mengendalikan MYOPS. Kami mungkin memproses maklumat peribadi yang anda berikan semasa pendaftaran, penggunaan akaun, pertanyaan dan permintaan sokongan, serta maklumat teknikal daripada log laman web dan keselamatan.</p>
+              <p>Maklumat pendaftaran termasuk nama, e-mel, nombor telefon, alamat dan jenis akaun. Akaun perniagaan memerlukan butiran syarikat, nombor pendaftaran SSM, e-mel syarikat dan butiran orang yang bertanggungjawab. Medan wajib diperlukan untuk memproses pendaftaran akaun; logo syarikat adalah pilihan.</p>
+              <p>Kami menggunakan maklumat untuk mentadbir akaun, menyediakan perkhidmatan yang tersedia dan sokongan, menjaga keselamatan serta memenuhi kewajipan undang-undang yang terpakai. Perkhidmatan yang disambungkan dan penyedia perkhidmatan pengehosan atau teknikal boleh memproses maklumat sebagaimana diperlukan untuk tujuan tersebut. Lihat <a href="/privacy" lang="en">Privacy Policy</a> untuk maklumat lanjut.</p>
+              <p>Data peribadi disimpan sebagaimana yang diperlukan untuk tujuannya dan kewajipan yang terpakai. Anda boleh memohon akses, pembetulan atau maklumat tentang pemprosesan, serta menarik balik persetujuan jika berkenaan, dengan menghubungi <a href="mailto:southerndotcom8@gmail.com">southerndotcom8@gmail.com</a> atau <a href="tel:+60122719377">012-271 9377</a>.</p>
+            </section>
           </div>
         </div>
       </section>
@@ -1059,6 +1091,7 @@ export default function App() {
     pathname === '/solutions/opsfinance' ||
     pathname === '/solutions/opsflow' ||
     pathname === '/solutions/opshr' ||
+    pathname === '/solutions/opsrental' ||
     pathname === '/solutions/business-website-application-development' ||
     pathname === '/services/web-and-business-applications'
   ) {

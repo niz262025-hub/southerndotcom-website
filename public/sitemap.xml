@@ -36,4 +36,17 @@
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
   </url>
+  <url><loc>https://www.myops.com.my/solutions</loc></url>
+  <url><loc>https://www.myops.com.my/solutions/opsfinance</loc></url>
+  <url><loc>https://www.myops.com.my/solutions/opsflow</loc></url>
+  <url><loc>https://www.myops.com.my/solutions/opsp</loc></url>
+  <url><loc>https://www.myops.com.my/solutions/opshr</loc></url>
+  <url><loc>https://www.myops.com.my/solutions/opsrental</loc></url>
+  <url><loc>https://www.myops.com.my/solutions/business-website-application-development</loc></url>
+  <url><loc>https://www.myops.com.my/pricing</loc></url>
+  <url><loc>https://www.myops.com.my/about</loc></url>
+  <url><loc>https://www.myops.com.my/faq</loc></url>
+  <url><loc>https://www.myops.com.my/contact</loc></url>
+  <url><loc>https://www.myops.com.my/resources</loc></url>
+  <url><loc>https://www.myops.com.my/pdpa</loc></url>
 </urlset>

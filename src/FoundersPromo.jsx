@@ -3,6 +3,8 @@ import PropTypes from 'prop-types';
 import { authRequest } from './authRequest';
 import { useSession } from './session';
 import { FreeTrial } from './FreeTrial';
+import { PublicTrialNotice } from './PublicCommercial';
+import { PUBLIC_SUBSCRIPTION_NOTICE } from './publicAvailability';
 
 const POLL_MS = 3000;
 const POLL_MAX = 10;
@@ -29,22 +31,22 @@ export function FoundersPromo({ production = false }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.enabled, session.signedIn, session.lifetime, returning]);
 
-  if (!session.enabled || session.status === 'loading') return null;
+  if (!production && (!session.enabled || session.status === 'loading')) return null;
 
   const plans = [
     { name: 'Single App', price: 'RM19.90', period: '/ month', description: 'Choose one MYOPS app for a focused rollout.', actionLabel: 'Checkout opening soon', featured: false },
     { name: 'Duo', price: 'RM29.90', period: '/ month', description: 'Access any two paid MYOPS apps in one bundle.', actionLabel: 'Checkout opening soon', featured: false },
     { name: 'Triple', price: 'RM39.90', period: '/ month', description: 'Unlock three MYOPS apps for broader business operations.', actionLabel: 'Checkout opening soon', featured: true },
-    { name: 'All Apps', price: 'RM49.90', period: '/ month', description: 'Access the complete MYOPS suite for your business.', actionLabel: 'Checkout opening soon', featured: false },
+    { name: 'All Apps', price: 'RM49.90', period: '/ month', description: 'Access eligible MYOPS applications as they are released.', actionLabel: 'Checkout opening soon', featured: false },
   ];
 
   return (
     <section className="content-section founders-promo" id="founders" aria-labelledby="founders-title">
       <div className="container">
         <p className="section-label">Subscription &amp; Pricing</p>
-        <h2 id="founders-title">Choose your MYOPS plan</h2>
+        <h2 id="founders-title">{production ? 'Planned MYOPS subscriptions' : 'Choose your MYOPS plan'}</h2>
         <div className="pricing-trial-feature">
-          <FreeTrial />
+          {production ? <PublicTrialNotice /> : <FreeTrial />}
         </div>
         <div className="pricing-cards pricing-cards-four">
           {plans.map((plan) => (
@@ -62,7 +64,7 @@ export function FoundersPromo({ production = false }) {
         </div>
         {waiting && <p role="status">Confirming your payment…</p>}
         <p className="founders-note">All paid plans are monthly and manual renewal is not yet open for checkout.</p>
-        <p className="founders-note">Monthly subscriptions are not open for purchase yet.</p>
+        <p className="founders-note">{production ? PUBLIC_SUBSCRIPTION_NOTICE : 'Monthly subscriptions are not open for purchase yet.'}</p>
         <p className="founders-note">{production ? 'Payments are not available yet.' : 'Sandbox payments only: no real money is charged in Preview. Payments are verified server-side before access is granted.'}</p>
       </div>
     </section>

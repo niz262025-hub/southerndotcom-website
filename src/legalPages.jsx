@@ -173,11 +173,11 @@ export function PrivacyPolicyPage() {
   return (
     <LegalPageLayout
       title="MYOPS Privacy Policy"
-      intro="This Privacy Policy explains how MYOPS and Southern Dotcom Enterprise handle personal data in connection with the MYOPS website and the OpsHub and OpsPS ecosystem. We have prepared this notice in a practical and understandable way and it should be read together with our Terms of Service and other operating policies where applicable."
+      intro="This Privacy Policy explains how MYOPS and Southern Dotcom Enterprise handle personal data in connection with the MYOPS website and connected business applications. We have prepared this notice in a practical and understandable way and it should be read together with our Terms of Service and other operating policies where applicable."
     >
       <Section title="1. Introduction">
         <p>
-          MYOPS is the master ecosystem for operational execution and personal shopper management. This notice sets out how we collect, use,
+          MYOPS provides business operations software and related services. This notice sets out how we collect, use,
           protect, and manage personal data in connection with the MYOPS website, support communications, and related business services.
         </p>
         <p>
@@ -224,7 +224,7 @@ export function PrivacyPolicyPage() {
       <Section title="5. Purposes of Processing">
         <ParagraphList
           items={[
-            'To provide and operate MYOPS website, products, and services, including OpsHub and OpsPS where applicable.',
+            'To provide and operate MYOPS website, products, and services, including available connected MYOPS applications where applicable.',
             'To respond to enquiries, customer support requests, and service-related communications.',
             'To maintain account and service administration, including support records and user communications.',
             'To maintain security, prevent fraud or misuse, and protect the integrity of our systems and services.',
@@ -307,7 +307,7 @@ export function TermsOfServicePage() {
     >
       <Section title="1. Acceptance of Terms">
         <p>
-          By accessing or using the MYOPS website, you agree to be bound by these Terms of Service and any additional product-specific terms that may apply to OpsHub, OpsPS or any other service made available under the MYOPS ecosystem.
+          By accessing or using the MYOPS website, you agree to be bound by these Terms of Service and any additional product-specific terms that may apply to services made available under the MYOPS ecosystem.
         </p>
       </Section>
 
@@ -335,7 +335,7 @@ export function TermsOfServicePage() {
 
       <Section title="5. Product-Specific Content">
         <p>
-          OpsHub is an Operations Marketplace and OpsPS is a Personal Shopper Management Platform. Additional product-specific terms or operational rules may apply to specific product features, services, or commercial arrangements.
+          MYOPS applications are released individually and may be unavailable while being developed or certified. Additional product-specific terms or operational rules may apply to specific product features, services, or commercial arrangements.
         </p>
       </Section>
 
@@ -382,7 +382,7 @@ export function TermsOfServicePage() {
 
       <Section title="11. Payments and Subscriptions">
         <p>
-          Where a service, subscription, or commercial arrangement involves payment, the specific commercial terms, eligibility rules, and billing conditions may apply. We do not make unsupported promises about pricing, automatic renewals, or guaranteed service levels unless expressly confirmed in writing.
+          Published MYOPS application prices are informational until checkout opens. New application subscriptions, payments and renewals are not currently open. Registering an account does not purchase a subscription or activate a trial. When available, eligible trials run for 168 hours (7 days) from activation, with 30 counted operations per application; no card or automatic renewal is required for a trial. Separate confirmed commercial terms may apply to custom development services.
         </p>
       </Section>
 
