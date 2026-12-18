@@ -1,4 +1,5 @@
 import { trialAction } from './trial-activation.js';
+import { allowsUatExpiry } from './uat-expiry.js';
 import { serverServiceKey } from './service-key.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
@@ -595,9 +596,8 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         if (action === 'session') return reply(200, { signedIn: false, ...unreleasedProductStates(env) });
         return reply(401, expired ? { error: 'Your session ended. Sign in again.', reason: 'inactive' } : { error: 'Sign in to continue.' });
       }
-      if (action === 'account' && body.uatExpiry === true && env.VERCEL_ENV === 'preview'
-          && env.VERCEL_BRANCH_URL === 'southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app'
-          && PROJECT === STAGING_PROJECT && identity.user.email?.toLowerCase() === 'niz2620251@gmail.com') {
+      if (action === 'account' && body.uatExpiry === true
+          && allowsUatExpiry(env, PROJECT === STAGING_PROJECT, identity.user.email)) {
         // The provider has already verified this JWT. Expose only its expiry, never the credential.
         try {
           const { exp } = JSON.parse(Buffer.from(saved[SESSION].split('.')[1], 'base64url').toString());
