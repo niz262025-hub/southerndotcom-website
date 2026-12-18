@@ -113,7 +113,7 @@ export function AuthPortal({ mode, production = false }) {
       </div>
       <div className="account-preview-panel account-form-panel">
         <p role="status" aria-live="polite">{busy ? 'Please wait…' : message}</p>
-        {mode === 'register' && <p><strong>7 Days Free — RM0.</strong> Verify your email to access your MYOPS account. MYOPS applications: OpsPS, OpsFinance, OpsFlow, OpsHR and OpsRental. Free-trial access is available only for applications confirmed as eligible in your account; registration does not automatically activate every application. No card or auto-renewal for eligible trials.</p>}
+        {mode === 'register' && (production ? <p><strong>Create your MYOPS account.</strong> Verify your email to access your account. Free trials and paid subscriptions are not open on the public website yet. Registration does not activate a trial or purchase an application. Visit <a href="/solutions">Solutions</a> and <a href="/pricing">Pricing</a> for current availability. When enabled for an eligible app and account, a trial is RM0 for 168 hours from activation with up to 30 counted operations per app, without a card or automatic renewal.</p> : <p><strong>7 Days Free — RM0.</strong> Verify your email to access your MYOPS account. MYOPS applications: OpsPS, OpsFinance, OpsFlow, OpsHR and OpsRental. Free-trial access is available only for applications confirmed as eligible in your account; registration does not automatically activate every application. No card or auto-renewal for eligible trials.</p>)}
         {mode === 'dashboard' && account && <>
           <FreeTrial />
           {chooser}
