@@ -9,3 +9,10 @@ export function allowsUatExpiry(env, stagingProject, verifiedEmail) {
     && UAT_BRANCHES.has(env.VERCEL_BRANCH_URL)
     && typeof verifiedEmail === 'string' && verifiedEmail.toLowerCase() === 'niz2620251@gmail.com';
 }
+
+// A passive UAT probe still goes through the ordinary JWT and durable-session
+// checks. It must never extend the inactivity window or invoke token refresh.
+export function isPassiveUatExpiryProbe(body, env, stagingProject, verifiedEmail) {
+  return body?.action === 'account' && body.uatExpiry === true && body.activity === false
+    && allowsUatExpiry(env, stagingProject, verifiedEmail);
+}

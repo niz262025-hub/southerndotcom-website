@@ -1,5 +1,5 @@
 import { trialAction } from './trial-activation.js';
-import { allowsUatExpiry } from './uat-expiry.js';
+import { allowsUatExpiry, isPassiveUatExpiryProbe } from './uat-expiry.js';
 import { serverServiceKey } from './service-key.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
@@ -606,7 +606,22 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       // Passive probes must not extend the inactivity window.
       // Only genuine user activity is recorded server-side (30 s throttle); app polling never is.
-      if (!(action === 'session' && body.activity === false) && action !== 'trial_status') {
+      const passiveExpiryProbe = isPassiveUatExpiryProbe(body, env, PROJECT === STAGING_PROJECT, identity.user.email);
+      if (passiveExpiryProbe) {
+        if (!loginSessionId || !appAccess.loginLive) {
+          return reply(503, { error: 'Session validation is temporarily unavailable.' });
+        }
+        let live = null;
+        try { live = await appAccess.loginLive(identity.user.id, loginSessionId); } catch { /* fail closed */ }
+        if (live === false) {
+          clearAll();
+          await settleRevocation('inactivity', identity.user.id);
+          return reply(401, { error: 'Your session ended. Sign in again.', reason: 'inactive' });
+        }
+        if (live !== true) return reply(503, { error: 'Session validation is temporarily unavailable.' });
+      }
+      if (!(action === 'session' && body.activity === false) && action !== 'trial_status'
+          && !passiveExpiryProbe) {
         touch();
         if (loginSessionId && await appAccess.touchLogin(identity.user.id, loginSessionId) === false) {
           // The durable record says this login is over (expired, swept or revoked elsewhere).

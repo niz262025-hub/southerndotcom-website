@@ -52,6 +52,26 @@ test('transient identity lookup failure preserves cookies and denies access unti
   assert.equal(result.headers['Set-Cookie'],undefined);
 });
 
+test('staging expiry probes check durable revocation without touching or refreshing the login', async () => {
+  const host = 'southerndotcom-website-git-work1a-pu-083f2e-mohd-syaiful-nizam1.vercel.app';
+  const options = {
+    env: { VERCEL_BRANCH_URL: host, MYOPS_ENVIRONMENT: 'staging', MYOPS_USE_ISOLATED_STAGING: 'true',
+      VITE_SUPABASE_URL: 'https://wengxxiqwtosirealghx.supabase.co' },
+    headers: { host, origin: 'https://' + host, cookie: signedIn() },
+    client: mock({ getUser: async () => ({ data: { user: { ...user, email: 'niz2620251@gmail.com' } }, error: null }) }),
+  };
+  const body = { action: 'account', uatExpiry: true, activity: false };
+  for (const [live, status] of [[true, 200], [false, 401], [null, 503]]) {
+    const result = await run(body, { ...options, appAccessFactory: () => ({
+      loginLive: async () => live,
+      touchLogin: async () => assert.fail('passive probe must not touch activity'),
+      revokeUserSessions: async () => true,
+    }) });
+    assert.equal(result.code, status);
+    if (live === true) assert.equal(result.headers['Set-Cookie'], undefined);
+  }
+});
+
 test('production disabled regardless of configured values', async () => {
   const result = await run(login, { env: { VERCEL_ENV: 'production' }, factory: () => assert.fail('no upstream call') });
   assert.equal(result.code, 404);
