@@ -9,9 +9,12 @@ if (preflight.errors.length) {
 const productionAuth = process.env.VERCEL_ENV === 'production' && process.env.MYOPS_ENABLE_PRODUCTION_AUTH === 'true';
 await build({ mode: process.env.VERCEL_ENV === 'preview' ? 'preview-auth' : productionAuth ? 'production-auth' : 'production' });
 
-const uatOrigin = 'southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app';
+const uatOrigins = new Set([
+  'southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app',
+  'southerndotcom-website-git-work1a-pu-083f2e-mohd-syaiful-nizam1.vercel.app',
+]);
 if (process.env.VERCEL_ENV === 'preview' &&
-    process.env.VERCEL_BRANCH_URL === uatOrigin &&
+    uatOrigins.has(process.env.VERCEL_BRANCH_URL) &&
     commercialGateApplies(process.env) &&
     !process.env.MYOPS_COMMERCIAL_APP_SLUGS?.trim()) {
   await Promise.all([
