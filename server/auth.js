@@ -594,6 +594,18 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         active = durableLive === true;
       }
       if (!active || identityError || !identity.user?.email_confirmed_at) {
+        // Evidence only. The existing denial and revocation path remains unchanged.
+        // Never infer expiry from an unverified JWT payload or from a generic 401.
+        let verifiedExpiryReason = false;
+        const providerMessage = String(identityError?.message || '');
+        if (action === 'account' && body.uatExpiry === true && env.VERCEL_ENV === 'preview'
+            && env.VERCEL_BRANCH_URL === 'southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app'
+            && PROJECT === STAGING_PROJECT && active && login && cookieIdentity() === login.userId
+            && [401, 403].includes(identityError?.status) && identityError?.code === 'bad_jwt'
+            && /\b(?:token is expired|token has expired|jwt expired|token expired)\b/i.test(providerMessage)) {
+          try { verifiedExpiryReason = await appAccess.loginLive(login.userId, login.loginSessionId) === true; }
+          catch { /* Unknown session state must not be classified as expiry. */ }
+        }
         const expired = Boolean(saved[SESSION] || saved[IDENTITY]);
         const knownUser = identity.user?.id;
         // A delayed anonymous probe must never erase cookies from a newer login.
@@ -603,7 +615,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         // A failed revocation stays queued (signed pending marker); it must not turn into repeated errors here.
         await settleRevocation('inactivity', knownUser, cookieIdentity());
         if (action === 'session') return reply(200, { signedIn: false, ...unreleasedProductStates(env) });
-        return reply(401, expired ? { error: 'Your session ended. Sign in again.', reason: 'inactive' } : { error: 'Sign in to continue.' });
+        return reply(401, expired ? { error: 'Your session ended. Sign in again.', reason: verifiedExpiryReason ? 'jwt_expired' : 'inactive' } : { error: 'Sign in to continue.' });
       }
       if (action === 'account' && body.uatExpiry === true && env.VERCEL_ENV === 'preview'
           && env.VERCEL_BRANCH_URL === 'southerndotcom-website-git-fix-stagi-3dae88-mohd-syaiful-nizam1.vercel.app'
