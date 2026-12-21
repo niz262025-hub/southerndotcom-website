@@ -26,7 +26,7 @@ export function SessionProvider({ enabled, children }) {
       const result = await authRequest('session', { activity });
       if (sequence !== refreshSequence.current) return;
       setState(result.signedIn
-        ? { status: 'ready', signedIn: true, email: result.email, products: result.products, lifetime: Boolean(result.lifetime), platformAdmin: result.platformAdmin === true }
+        ? { status: 'ready', signedIn: true, email: result.email, products: result.products, uatProducts: result.uatProducts ?? [], lifetime: Boolean(result.lifetime), platformAdmin: result.platformAdmin === true }
         : { ...SignedOut, products: result.products ?? null });
     } catch {
       if (sequence === refreshSequence.current) setState(previous => ({ ...previous, status: 'unavailable', products: null }));
@@ -106,7 +106,7 @@ export function ProductAction({ product, arrow = false }) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const { launch, chooser } = useOrganizationLaunch();
-  if (product.comingSoon) return <div className="product-action"><span className="coming-soon-label">Coming Soon</span></div>;
+  if (product.comingSoon && !session.uatProducts?.includes(product.slug)) return <div className="product-action"><span className="coming-soon-label">Coming Soon</span></div>;
   if (!session.enabled) return product.slug === 'opsrental' ? <div className="product-action"><a className="btn btn-secondary" href="/login">Subscribe</a></div> : null;
   if (session.status === 'unavailable') return arrow ? <a className="card-link" href="/login" aria-label={`Subscribe to ${product.slug}`}><span aria-hidden="true">→</span></a> : <div className="product-action"><a className="btn btn-secondary" href="/login">Subscribe</a></div>;
 
@@ -157,3 +157,4 @@ ProductAction.propTypes = {
   product: PropTypes.shape({ slug: PropTypes.string.isRequired, comingSoon: PropTypes.bool }).isRequired,
   arrow: PropTypes.bool,
 };
+
