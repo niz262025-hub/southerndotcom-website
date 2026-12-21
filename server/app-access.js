@@ -1,3 +1,4 @@
+import { loadStagingUatGrant, loadStagingUatGrantForUser } from './staging-uat-access.js';
 import { commercialCatalog, commercialGateApplies, isCommerciallyReleased } from './commercial-availability.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
 import { consumeVerifiedTrialQuota } from './trial-quota.js';
@@ -135,8 +136,11 @@ async function loadEntitlementSnapshot(client, userId, now, env = {}) {
     trial, trialApps: trialAppsForEnvironment(env),
     now,
   };
+  const uat = await loadStagingUatGrantForUser(client, userId, now, env);
+  const products = resolveProductStates({ ...inputs, trial, trialApps: trialAppsForEnvironment(env) });
+  if (uat) products.opsflow = 'active';
   return {
-    products: resolveProductStates({ ...inputs, trial, trialApps: trialAppsForEnvironment(env) }),
+    products,
     paidProducts: resolveProductStates({ ...inputs, trial: null, trialApps: [] }),
     trial,
   };
@@ -171,6 +175,8 @@ async function loadOrganizationEntitlement(client, userId, organizationId, produ
     now,
   })[product] === 'active';
   if (paid) return { access_mode: 'paid' };
+  const uat = await loadStagingUatGrant(client, userId, organizationId, product, now, env);
+  if (uat) return uat;
   if (!trialAppsForEnvironment(env).includes(product)) return false;
   try {
     const trial = await loadEligibleTrial(client, userId, now, env);
@@ -228,7 +234,6 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
   }
 
   async function issueTicket({ userId, product, loginSessionId, organizationId }) {
-    if (commercialGateApplies(env) && !isCommerciallyReleased(env, product)) return { status: 403 };
     const bound = organizationBindingEnabled(env, product);
     if (bound ? typeof organizationId !== 'string' || !SESSION_ID.test(organizationId) : organizationId !== undefined) return { status: 400 };
     if (bound) organizationId = organizationId.toLowerCase();
@@ -244,6 +249,8 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
     }
     const admin = client();
     if (!admin) return null;
+    if (commercialGateApplies(env) && !isCommerciallyReleased(env, product)
+        && !(bound && await loadStagingUatGrant(admin, userId, organizationId, product, now(), env))) return { status: 403 };
     const allowed = await permitRate(admin, `launch:${userId}:${product}`, 10, 60);
     if (!allowed) return { status: 429 };
     if (bound) {
@@ -601,3 +608,4 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
 
   return { issueTicket, startLogin, touchLogin, loginLive, processRevocations, queueRevocation, pendingRevocations, revokeUserSessions, redeem, entitlement, trialQuota };
 }
+
