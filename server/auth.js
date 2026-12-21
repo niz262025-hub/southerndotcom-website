@@ -1,4 +1,3 @@
-import { loadStagingUatGrantForUser } from './staging-uat-access.js';
 import { trialAction } from './trial-activation.js';
 import { serverServiceKey } from './service-key.js';
 import { loadEligibleTrial, trialAppsForEnvironment } from './trial-access.js';
@@ -240,8 +239,7 @@ async function loadEntitlements(client, userId, now, env = {}, clientFactory = c
       loadCurrentEntitlements(admin, userId, now, env),
       client.from('myops_lifetime_entitlements').select('user_id,scope,status').eq('user_id', userId),
     ]);
-    const uat = await loadStagingUatGrantForUser(admin, userId, now, env);
-    return products ? { products, uatProducts: uat ? ['opsflow'] : [], lifetime: hasLifetime(userId, lifetime.error ? [] : lifetime.data || []) } : null;
+    return products ? { products, lifetime: hasLifetime(userId, lifetime.error ? [] : lifetime.data || []) } : null;
   }
   const [catalog, subscriptions, grants, lifetime] = await Promise.all([
     client.from('myops_products').select('slug,launch_status'),
@@ -679,7 +677,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
           }
         }
         const entitlements = await loadEntitlements(client, identity.user.id, now(), env, clientFactory);
-        return reply(200, { signedIn: true, email: identity.user.email, products: entitlements?.products ?? null, uatProducts: entitlements?.uatProducts ?? [], lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
+        return reply(200, { signedIn: true, email: identity.user.email, products: entitlements?.products ?? null, lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
       }
       if(action==='trial_start'||action==='trial_status') {
         if(PROJECT!=='https://wengxxiqwtosirealghx.supabase.co'||!trialAppsForEnvironment(env).length) return reply(404,{error:'Trial is not enabled.'});
@@ -734,7 +732,9 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       if (action === 'launch') {
         if (typeof body.product !== 'string' || !SLUG.test(body.product)) return reply(400, { error: 'Unknown product.' });
-        // issueTicket checks commercial availability and scoped staging grants.
+        if (commercialGateApplies(env) && !isCommerciallyReleased(env, body.product)) {
+          return reply(403, { error: 'This application is coming soon.' });
+        }
         const bound = organizationBindingEnabled(env, body.product);
         if (!bound) {
           if (body.organization_id !== undefined) return reply(400, { error: 'Organization launch is unavailable for this application.' });
@@ -839,11 +839,10 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         profile.has_logo = true;
         profile.logo_url = await profileLogoUrl(client, identity.user);
       }
-      return reply(200, { email: identity.user.email, profile, ...(trialAppsForEnvironment(env).length ? { trialAvailable: true } : {}), products: entitlements?.products ?? null, uatProducts: entitlements?.uatProducts ?? [], lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
+      return reply(200, { email: identity.user.email, profile, ...(trialAppsForEnvironment(env).length ? { trialAvailable: true } : {}), products: entitlements?.products ?? null, lifetime: entitlements?.lifetime ?? false, ...(isPlatformAdmin(identity.user.id, env) ? { platformAdmin: true } : {}) });
     } catch {
       // Never log SDK errors, credentials, request bodies, cookies or callback codes.
       return reply(500, { error: 'Authentication request failed. Please try again.' });
     }
   };
 }
-
