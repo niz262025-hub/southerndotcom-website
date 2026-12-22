@@ -14,7 +14,7 @@ const env = {
   MYOPS_ADMIN_USER_IDS: 'admin-user, other-admin',
 };
 const NOW = Date.now();
-const cookie = `__Host-myops-access=tok; __Host-myops-activity=${signActivity(env.MYOPS_SESSION_SECRET, NOW)}; __Host-myops-login=${signLogin(env.MYOPS_SESSION_SECRET, 'user-a', '7c1f0a52-3b6e-4d58-9a41-0e2d5b8c9f13', NOW)}`;
+const cookieFor = (id = 'user-a') => `__Host-myops-access=tok; __Host-myops-activity=${signActivity(env.MYOPS_SESSION_SECRET, NOW)}; __Host-myops-login=${signLogin(env.MYOPS_SESSION_SECRET, id, '7c1f0a52-3b6e-4d58-9a41-0e2d5b8c9f13', NOW)}`;
 const person = (id = 'user-a', type = 'personal') => ({ id, email: `${id}@example.test`, email_confirmed_at: '2026-01-01',
   user_metadata: { display_name: 'A Person', account_type: type } });
 
@@ -83,9 +83,9 @@ const gateway = ({ bill = 'abc123XY', paid = [], failBill = false, down = false 
 
 async function authRun(body, { user = person(), ledgerState = ledger(), rows, transport, extraEnv, headers, appAccessFactory, projects = [] } = {}) {
   const res = { setHeader() {}, status(code) { this.code = code; return this; }, json(data) { this.data = data; return this; } };
-  const req = { method: 'POST', headers: { host: 'trusted-preview.vercel.app', origin, 'content-type': 'application/json', cookie, ...headers }, body };
+  const req = { method: 'POST', headers: { host: 'trusted-preview.vercel.app', origin, 'content-type': 'application/json', cookie: cookieFor(user.id), ...headers }, body };
   const factory = (url, key) => { projects.push(url); return key.startsWith('sb_secret_') ? ledgerState.client : userClient(user, rows); };
-  await createAuthHandler({ env: { ...env, ...extraEnv }, clientFactory: factory, appAccessFactory: appAccessFactory && ((args) => ({ touchLogin: async () => true, ...appAccessFactory(args) })), transport, now: () => NOW })(req, res);
+  await createAuthHandler({ env: { ...env, ...extraEnv }, clientFactory: factory, appAccessFactory: (args) => ({ loginLive: async () => true, touchLogin: async () => true, revokeUserSessions: async () => true, ...(appAccessFactory ? appAccessFactory(args) : {}) }), transport, now: () => NOW })(req, res);
   return res;
 }
 
@@ -338,7 +338,7 @@ const lifeRow = (over) => ({ user_id: 'user-a', scope: 'all_apps', status: 'acti
 test('lifetime entitlement unlocks every live app, including newly launched catalog apps', () => {
   const base = { userId: 'user-a', catalog, subscriptions: [], grants: [], now: NOW };
   assert.deepEqual(resolveProductStates({ ...base, lifetime: [lifeRow()] }),
-    { opsp: 'active', opsfinance: 'coming_soon', opsflow: 'coming_soon', opswms: 'coming_soon', opshr: 'coming_soon', opsnew: 'active' });
+    { opsp: 'active', opsfinance: 'coming_soon', opsflow: 'coming_soon', opswms: 'coming_soon', opshr: 'coming_soon', opsrental: 'coming_soon', opsnew: 'active' });
   const none = resolveProductStates({ ...base, lifetime: [] });
   assert.equal(none.opsp, 'none');
   assert.equal(none.opsnew, 'none');
@@ -441,25 +441,18 @@ test('live bill and callback use live credentials with independent confirmation 
   assert.equal(verified.requests.length, before);
   assert.equal((await hook(callbackFields(order), { ledgerState: state, transport: verified.transport, extraEnv: liveEnv })).code, 400);
 });
-test('production auth checkout is gated and passes only live configuration to payment transport', async () => {
-  const state = ledger(); const original = state.client.rpc;
-  state.client.rpc = async (name, args) => {
-    const result = await original(name, args);
-    if (name === 'myops_create_payment') {
-      result.data.gateway = 'toyyibpay_live';
-      state.payments.get(result.data.order_ref).gateway = 'toyyibpay_live';
-    }
-    return result;
-  };
+test('production checkout blocks unreleased applications and ecosystem plans before payment', async () => {
+  const state = ledger();
   const headers = { host: 'www.myops.com.my', origin: 'https://www.myops.com.my' };
-  const extraEnv = { ...liveEnv, MYOPS_ENABLE_PRODUCTION_AUTH: 'true' };
+  const extraEnv = { ...liveEnv, MYOPS_ENABLE_PRODUCTION_AUTH: 'true', MYOPS_COMMERCIAL_APP_SLUGS: 'opsfinance' };
   const g = gateway();
-  assert.equal((await authRun({ action: 'checkout', plan: 'founders_lifetime' }, { headers, ledgerState: state,
-    transport: g.transport, extraEnv: { ...extraEnv, MYOPS_ENABLE_LIVE_PAYMENTS: '' } })).code, 404);
+  const options = { headers, ledgerState: state, transport: g.transport, extraEnv };
+  assert.equal((await authRun({ action: 'checkout', plan: 'founders_lifetime' }, {
+    ...options, extraEnv: { ...extraEnv, MYOPS_ENABLE_LIVE_PAYMENTS: '' },
+  })).code, 404);
+  assert.equal((await authRun({ action: 'checkout', plan: 'founders_lifetime' }, options)).code, 403);
+  assert.equal((await authRun({ action: 'checkout', plan: 'single_app_monthly', product: 'opshr' }, options)).code, 403);
   assert.equal(g.requests.length, 0);
-  const result = await authRun({ action: 'checkout', plan: 'founders_lifetime' }, { headers, ledgerState: state, transport: g.transport, extraEnv });
-  assert.equal(result.code, 200);
-  assert.equal(result.data.next, 'https://toyyibpay.com/abc123XY');
-  assert.equal(g.requests[0].body.userSecretKey, liveEnv.TOYYIBPAY_LIVE_SECRET_KEY);
-  assert.equal((await authRun({ action: 'founders' }, { headers, ledgerState: state, extraEnv })).data.capacity, 100);
+  assert.equal(state.payments.size, 0);
+  assert.equal((await authRun({ action: 'founders' }, options)).data.available, false);
 });

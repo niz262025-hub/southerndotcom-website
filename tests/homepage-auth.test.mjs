@@ -88,7 +88,7 @@ test('MYOPS root shows the original landing page before and after login', async 
   try {
     assert.ok(document.querySelector('.landing-shell .hero'));
     assert.equal(document.querySelector('#auth-title'), null);
-    assert.deepEqual(nav(), ['My Account', 'Log keluar semua aplikasi']);
+    assert.deepEqual(nav(), ['My Account', 'Log out']);
   } finally { await signedInPage.cleanup(); }
 });
 
@@ -134,7 +134,7 @@ test('signed-out visitors see Register and Login, Subscribe on live cards and Co
 test('signed-in users see My Account and Logout instead of Register and Login', async () => {
   const { cleanup } = await mount(() => Response.json(signedInState()));
   try {
-    assert.deepEqual(nav(), ['My Account', 'Log keluar semua aplikasi']);
+    assert.deepEqual(nav(), ['My Account', 'Log out']);
     assert.equal(document.querySelector('.nav-auth a').getAttribute('href'), '/account');
     assert.ok(!nav().includes('Register') && !nav().includes('Login'));
   } finally { await cleanup(); }
@@ -183,7 +183,7 @@ test('a passive probe after server-side inactivity logout returns the nav to sig
   let signedIn = true;
   const { calls, cleanup, dom } = await mount(() => Response.json(signedIn ? signedInState() : signedOut));
   try {
-    assert.deepEqual(nav(), ['My Account', 'Log keluar semua aplikasi']);
+    assert.deepEqual(nav(), ['My Account', 'Log out']);
     signedIn = false;
     await act(async () => document.querySelector('#passive').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })));
     assert.deepEqual(calls.at(-1), { action: 'session', activity: false });
@@ -241,12 +241,24 @@ test('logout failure stays visible and retryable, including after a signed-out p
     assert.equal(document.querySelector('.nav-auth button').disabled, false);
     signedIn = false;
     await act(async () => click('#passive'));
-    assert.equal(text('.nav-auth button'), 'Log keluar semua aplikasi');
+    assert.equal(text('.nav-auth button'), 'Log out');
     assert.equal(document.querySelector('#opsp button'), null);
     await act(async () => click('.nav-auth button'));
     assert.equal(calls.filter((body) => body.action === 'logout').length, 2);
     await act(async () => finishLogout(Response.json({ error: 'Retry later.' }, { status: 503 })));
     assert.match(text('[role=alert]'), /Retry later/);
     assert.equal(dom.window.location.href, 'https://trusted-preview.vercel.app/');
+  } finally { await cleanup(); }
+});
+
+test('signed-out visitors see server-controlled Coming Soon states', async () => {
+  const products = Object.fromEntries(['opsp', 'opsfinance', 'opsflow', 'opshr', 'opsrental']
+    .map(slug => [slug, 'coming_soon']));
+  const { cleanup } = await mountHome(() => Response.json({ ...signedOut, products }));
+  try {
+    for (const slug of Object.keys(products)) {
+      assert.equal(text(`[data-application="${slug}"] .coming-soon-label`), 'Coming Soon');
+      assert.equal(document.querySelector(`[data-application="${slug}"] .product-action a, [data-application="${slug}"] .product-action button`), null);
+    }
   } finally { await cleanup(); }
 });

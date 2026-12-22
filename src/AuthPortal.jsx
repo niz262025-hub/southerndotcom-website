@@ -3,11 +3,14 @@ import PropTypes from 'prop-types';
 import { authRequest as request } from './authRequest';
 import { jumpToFounders } from './foundersNav';
 import { ProfileLogo } from './ProfileLogo';
+import { mobileAuthorizationQuery } from './mobileAuthorization';
 import { FreeTrial } from './FreeTrial';
+import { useOrganizationLaunch } from './organizationLaunch';
 
-const productLabels = { opsp: 'OpsPS', opsfinance: 'OpsFinance', opsflow: 'OpsFlow', opswms: 'OpsWMS', opshr: 'OpsHR' };
+const productLabels = { opsp: 'OpsPS', opsfinance: 'OpsFinance', opsflow: 'OpsFlow', opswms: 'OpsWMS', opshr: 'OpsHR', opsrental: 'OpsRental' };
 
 export function AuthPortal({ mode, production = false }) {
+  const { launch, chooser } = useOrganizationLaunch();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [account, setAccount] = useState(null);
@@ -52,6 +55,14 @@ export function AuthPortal({ mode, production = false }) {
       const fields = Object.fromEntries(new FormData(event.currentTarget));
       const action = mode === 'dashboard' ? 'profile' : mode === 'verify' ? 'verify_signup_otp' : mode;
       const result = await request(action, fields);
+      if (mode === 'login' && !production && result.next === '/') {
+        const params = Object.fromEntries(new URLSearchParams(window.location.search));
+        const query = params.mobile_login === '1' ? mobileAuthorizationQuery(params) : null;
+        if (query) {
+          window.location.replace('/api/mobile-auth/authorize?' + query);
+          return;
+        }
+      }
       if (result.next) window.location.assign(result.next);
       else setMessage(result.message);
     } catch (error) { setMessage(error.message); }
@@ -81,8 +92,9 @@ export function AuthPortal({ mode, production = false }) {
   async function openTrialApp(product) {
     if(busy) return;
     setBusy(true);setMessage('');
-    try {const result=await request('launch',{product});window.location.assign(result.next);}
-    catch(error){setMessage(error.message);setBusy(false);}
+    try {await launch(product);}
+    catch(error){setMessage(error.message);}
+    finally{setBusy(false);}
   }
 
   async function logout() {
@@ -101,9 +113,10 @@ export function AuthPortal({ mode, production = false }) {
       </div>
       <div className="account-preview-panel account-form-panel">
         <p role="status" aria-live="polite">{busy ? 'Please wait…' : message}</p>
-        {mode === 'register' && <p><strong>7 Days Free — RM0.</strong> Verify your email to access your MYOPS account. MYOPS applications: OpsPS, OpsFinance, OpsFlow and OpsHR. Free-trial access is available only for applications confirmed as eligible in your account; registration does not automatically activate every application. No card or auto-renewal for eligible trials.</p>}
+        {mode === 'register' && <p><strong>7 Days Free — RM0.</strong> Verify your email to access your MYOPS account. MYOPS applications: OpsPS, OpsFinance, OpsFlow, OpsHR and OpsRental. Free-trial access is available only for applications confirmed as eligible in your account; registration does not automatically activate every application. No card or auto-renewal for eligible trials.</p>}
         {mode === 'dashboard' && account && <>
           <FreeTrial />
+          {chooser}
           <p>Signed in as {account.email}</p>
           <ProfileLogo profile={account.profile} refresh={async () => { const data = await request('account'); setAccount(data); }} />
           {account.profile?.company_name && <p>{account.profile.company_name}</p>}
@@ -116,7 +129,7 @@ export function AuthPortal({ mode, production = false }) {
               <ul>
                 {Object.entries(productLabels).map(([slug, label]) => (
                   <li id={`subscription-${slug}`} key={slug}>
-                    {label}: {!account.lifetime && account.products[slug]==='active' && trialInfo?.trial.status==='active' && trialInfo.availableApps.includes(slug) ? 'Free trial active' : ({ active: 'Active subscription', none: 'No subscription', coming_soon: 'Coming soon' })[account.products[slug]]}
+                    {label}: {!account.lifetime && account.products[slug]==='active' && trialInfo?.trial.status==='active' && trialInfo.availableApps.includes(slug) ? 'Free trial active' : ({ active: 'Active subscription', none: 'No subscription', coming_soon: 'Coming soon' })[account.products[slug]] || 'Status unavailable'}
                     {account.products[slug] === 'none' && <> — <a className="btn btn-secondary" href="/#founders" onClick={jumpToFounders}>View MYOPS plans and pricing</a></>}
                   </li>
                 ))}
@@ -162,7 +175,8 @@ export function AuthPortal({ mode, production = false }) {
               <label>Full name<input name="displayName" autoComplete="name" defaultValue={account?.profile?.display_name || ''} required maxLength={100} disabled={busy} /></label>
               {accountType !== 'business' && <label>Company name<input name="companyName" autoComplete="organization" defaultValue={account?.profile?.company_name || ''} maxLength={200} disabled={busy} /></label>}
               <p>Company name, SSM registration number and business address are saved in your central MYOPS profile for connected applications. Select Business to enter mandatory SSM details.</p>
-              <label>Account type<select name="accountType" value={accountType} onChange={(e) => setAccountType(e.target.value)} disabled={busy}>
+              {mode === 'dashboard' && account?.profile?.account_type && <input type="hidden" name="accountType" value={accountType} />}
+              <label>Account type<select name={mode === 'dashboard' && account?.profile?.account_type ? undefined : 'accountType'} value={accountType} onChange={(e) => setAccountType(e.target.value)} disabled={busy || (mode === 'dashboard' && Boolean(account?.profile?.account_type))}>
                 <option value="business">Business / Company (SSM)</option><option value="personal">Personal / Individual</option>
               </select></label>
               {accountType === 'business' && <>

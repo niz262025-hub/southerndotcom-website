@@ -10,9 +10,9 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto';
 // Runs the PROPOSED Phase 3 SQL against a throwaway local PostgreSQL cluster (never Supabase)
 // with genuinely concurrent sessions. Skipped when PostgreSQL binaries are not installed.
 const run = promisify(execFile);
-const binDir = existsSync('/usr/lib/postgresql')
+const binDir = process.env.MYOPS_POSTGRES_BIN_DIR || (existsSync('/usr/lib/postgresql')
   ? readdirSync('/usr/lib/postgresql').map((v) => `/usr/lib/postgresql/${v}/bin`).find((d) => existsSync(`${d}/initdb`))
-  : undefined;
+  : undefined);
 const skip = binDir ? false : 'PostgreSQL binaries not installed';
 const PORT = 54329;
 let dir; let sock;
@@ -55,9 +55,9 @@ const status = () => call('select public.myops_founders_status()');
 before(async () => {
   if (skip) return;
   dir = mkdtempSync(join(tmpdir(), 'myops-pg-'));
-  sock = dir;
+  sock = process.env.MYOPS_POSTGRES_TCP === '1' ? '127.0.0.1' : dir;
   execFileSync(`${binDir}/initdb`, ['-D', `${dir}/data`, '-U', 'postgres', '--auth=trust', '-E', 'UTF8'], { stdio: 'ignore' });
-  execFileSync(`${binDir}/pg_ctl`, ['-D', `${dir}/data`, '-w', '-o', `-p ${PORT} -k ${dir} -c listen_addresses= -c max_connections=300`, '-l', `${dir}/log`, 'start'], { stdio: 'ignore' });
+  execFileSync(`${binDir}/pg_ctl`, ['-D', `${dir}/data`, '-w', '-o', `-p ${PORT} ${process.env.MYOPS_POSTGRES_TCP === '1' ? '-c unix_socket_directories= -c listen_addresses=127.0.0.1' : `-k ${dir} -c listen_addresses=`} -c max_connections=300`, '-l', `${dir}/log`, 'start'], { stdio: 'ignore' });
   await run(`${binDir}/createdb`, ['-h', sock, '-p', String(PORT), '-U', 'postgres', 'myops']);
   await sql(`create role anon nologin; create role authenticated nologin; create role service_role nologin;
     create schema auth; create table auth.users (id uuid primary key default gen_random_uuid(), email text, email_confirmed_at timestamptz);
@@ -745,4 +745,22 @@ test('login sessions: rollback restores the 0001 behaviour and the proposal re-a
   await sql('grant execute on all functions in schema public to service_role');
   await applyFile('202610170002_myops_login_sessions.sql');
   assert.equal((await validate(redeemed.session_id)).active, false, 'pre-existing unbound sessions fail closed after re-applying');
+});
+
+test('V104: revised SQL preserves idle and revocation without a 12-hour cutoff', { skip }, async () => {
+  await applyFile('202611240001_myops_org_app_binding.sql');
+  const applyCandidate = async (path) => run(`${binDir}/psql`, ['-X', '-q', '-v', 'ON_ERROR_STOP=1',
+    '-h', sock, '-p', String(PORT), '-U', 'postgres', '-d', 'myops', '-f', path]);
+  await applyCandidate(new URL('../supabase/candidates/session-policy-candidate.sql', import.meta.url).pathname);
+  const user = await newUser();
+  const session = await liveSession(user);
+  const login = await svc(`select login_session_id from public.myops_app_sessions where id=${q(session)}`);
+  await ageLogin(login, 781, 'created_at');
+  await svc(`update public.myops_app_sessions set created_at=now()-interval '13 hours' where id=${q(session)}`);
+  assert.equal(await live(login, user), true);
+  assert.equal((await validate(session)).active, true);
+  assert.equal(await svc(`select public.myops_login_touch(${q(login)},${q(user)})`), 't');
+  await ageLogin(login, 16);
+  assert.equal(await live(login, user), false);
+  assert.equal((await validate(session)).active, false);
 });
