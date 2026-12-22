@@ -133,6 +133,7 @@ test('redemption revalidates entitlement and returns only an app-scoped opaque u
   assert.deepEqual(Object.keys(result.body).sort(), ['idle_seconds', 'max_session_seconds', 'product', 'session_id', 'user_ref']);
   assert.notEqual(result.body.user_ref, userId);
   assert.equal(result.body.idle_seconds, 900);
+  assert.equal(result.body.max_session_seconds, null);
   assert.equal(result.body.product, 'opsp');
 });
 

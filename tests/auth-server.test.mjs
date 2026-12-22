@@ -30,7 +30,9 @@ async function run(body, options = {}) {
   const req = { method: 'POST', headers: { host: 'trusted-preview.vercel.app', origin,
     'content-type': 'application/json', ...options.headers }, body, ...options.request };
   await createAuthHandler({ env: { ...env, ...options.env }, clientFactory: options.factory || (() => options.client || mock()),
-    appAccessFactory: options.appAccessFactory && ((args) => ({ startLogin: async () => LOGIN_ID, touchLogin: async () => true, ...options.appAccessFactory(args) })),
+    appAccessFactory: (args) => ({ startLogin: async () => LOGIN_ID, touchLogin: async () => true, revokeUserSessions: async (_id, options) => options?.reason !== 'inactivity', issueTicket: async () => ({ status: 503 }),
+      loginLive: async () => { const stamp = String(options.headers?.cookie || '').match(/__Host-myops-activity=(\d+)\./)?.[1]; return !stamp || NOW - Number(stamp) <= 15 * 60 * 1000; },
+      ...(options.appAccessFactory ? options.appAccessFactory(args) : {}) }),
     transport: options.transport, now: () => NOW, diagnostic: options.diagnostic || (() => {}) })(req, res);
   return { ...res, headers };
 }
@@ -513,7 +515,7 @@ const expiredToken = mock({
 test('regression H-1: login stores a server-signed identity that the browser cannot forge', async () => {
   const result = await run(login);
   const identity = result.headers['Set-Cookie'].find((cookie) => cookie.startsWith('__Host-myops-identity='));
-  assert.match(identity, /HttpOnly; Secure; SameSite=Lax; Max-Age=43200/);
+  assert.match(identity, /HttpOnly; Secure; SameSite=Lax$/);
   const value = decodeURIComponent(identity.split(';')[0].split('=').slice(1).join('='));
   assert.equal(verifiedIdentity(env.MYOPS_SESSION_SECRET, value, NOW), user.id);
   assert.equal(verifiedIdentity(env.MYOPS_SESSION_SECRET, value.replace(user.id, 'other-user'), NOW), null);
@@ -680,7 +682,7 @@ test('login binding: sign-in creates a server-side login record and a signed, us
   assert.match(loginSet(result), /HttpOnly; Secure; SameSite=Lax/);
   assert.equal(verifiedLogin(env.MYOPS_SESSION_SECRET, value.replace(user.id, 'other-user'), NOW), null, 'cannot retarget the cookie');
   assert.equal(verifiedLogin('x'.repeat(40), value, NOW), null, 'wrong secret');
-  assert.equal(verifiedLogin(env.MYOPS_SESSION_SECRET, value, NOW + 13 * 3600 * 1000), null, 'expired');
+  assert.equal(verifiedLogin(env.MYOPS_SESSION_SECRET, value, NOW + 13 * 3600 * 1000)?.loginSessionId, LOGIN_ID, 'durable validity governs age');
 });
 
 test('login binding: if the login record cannot be created, sign-in works but launch fails closed', async () => {
@@ -1325,7 +1327,7 @@ test('Central refresh rotates once across concurrent passive probes without exte
   const input = { ...options, headers: { cookie: cookies.map(cookie => cookie.split(';')[0]).join('; ') } };
   const passive = { action: 'session', activity: false };
   live = false;
-  assert.equal((await run(passive, input)).code, 401);
+  assert.equal((await run(passive, input)).data.signedIn, false);
   assert.equal(renewals, 0);
   live = true;
   tokenValid = false;
@@ -1409,4 +1411,24 @@ test('MYOPS diagnostic production suppression', async () => {
   assert.equal(result.code, 401);
   assert.equal(events.length, 0);
   console.log('PRODUCTION LOGGING SUPPRESSION PASS');
+});
+
+test('V104: protected account rejects missing or mismatched login binding', async () => {
+  const base = signedIn().replace(/; __Host-myops-login=.*/, '');
+  for (const cookie of [base, `${base}; ${loginCookie('other-user')}`]) {
+    const { appAccessFactory } = loginCalls();
+    const result = await run({ action: 'account' }, { headers: { cookie }, appAccessFactory });
+    assert.equal(result.code, 401);
+  }
+});
+
+
+test('V104: active durable login survives 12 hours; idle and revocation still deny', async () => {
+  const cookie = `${signedIn().replace(/; __Host-myops-login=.*/, '')}; ${loginCookie(user.id, LOGIN_ID, 13 * 3600 * 1000)}`;
+  const live = await run({ action: 'account' }, { headers: { cookie }, appAccessFactory: () => ({ loginLive: async () => true }) });
+  assert.equal(live.code, 200);
+  const dead = await run({ action: 'account' }, { headers: { cookie }, appAccessFactory: () => ({ loginLive: async () => false }) });
+  assert.equal(dead.code, 401);
+  const unavailable = await run({ action: 'account' }, { headers: { cookie }, appAccessFactory: () => ({ loginLive: async () => null }) });
+  assert.equal(unavailable.code, 503);
 });

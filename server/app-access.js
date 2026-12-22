@@ -17,7 +17,6 @@ const NONCE = /^[A-Za-z0-9_-]{16,128}$/;
 const SIGNATURE = /^[A-Za-z0-9_-]{86}$/;
 const REQUEST_SKEW_MS = 5 * 60 * 1000;
 const APP_IDLE_MS = 15 * 60 * 1000;
-const APP_MAX_SESSION_MS = 12 * 60 * 60 * 1000;
 const USER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export const hashTicket = (ticket) => createHash('sha256').update(ticket).digest('hex');
@@ -492,7 +491,7 @@ export function createAppAccess({ env = process.env, adminFactory = createClient
         ...(onboardingProfile !== undefined ? { onboarding_profile: (allowFinanceUatProvisioning || allowFlowUatProvisioning || allowOpspsUatProvisioning) && onboardingProfile
           ? { ...onboardingProfile, uat_workspace_provisioning: true } : onboardingProfile } : {}),
         idle_seconds: APP_IDLE_MS / 1000,
-        max_session_seconds: APP_MAX_SESSION_MS / 1000,
+        max_session_seconds: null,
       });
     } catch {
       return res.status(503).json({ error: 'Application access could not be verified.' });

@@ -36,7 +36,6 @@ const IDENTITY = '__Host-myops-identity';
 const PENDING = '__Host-myops-revoke';
 const LOGIN = '__Host-myops-login';
 const PENDING_MAX_MS = 24 * 60 * 60 * 1000;
-const IDENTITY_MAX_MS = 12 * 60 * 60 * 1000;
 export const INACTIVITY_MS = 15 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 import { projectForEnvironment, PRODUCTION_PROJECT, STAGING_PROJECT } from './project.js';
@@ -82,7 +81,7 @@ export function verifiedIdentity(secret, cookie, now) {
   const actual = Buffer.from(cookie);
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
   const age = now - Number(issuedAt);
-  return age >= 0 && age <= IDENTITY_MAX_MS ? userId : null;
+  return age >= 0 && age <= INACTIVITY_MS ? userId : null;
 }
 
 // Server-signed pointer to this browser's durable login-session record. It carries no authority by
@@ -101,7 +100,7 @@ export function verifiedLogin(secret, cookie, now) {
   const actual = Buffer.from(cookie);
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return null;
   const age = now - Number(issuedAt);
-  return age >= 0 && age <= IDENTITY_MAX_MS ? { userId, loginSessionId } : null;
+  return age >= 0 ? { userId, loginSessionId } : null;
 }
 
 // A server-signed marker that app-session revocation for this verified user has not yet succeeded.
@@ -316,7 +315,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
     const saved = cookies(req);
     const writes = new Map();
     const setCookie = (name, value, age) => {
-      writes.set(name, `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${age}`);
+      writes.set(name, `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=Lax${age === undefined ? '' : `; Max-Age=${age}`}`);
       res.setHeader('Set-Cookie', [...writes.values()]);
     };
     const memory = {};
@@ -360,11 +359,11 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         }
       }
       setCookie(SESSION, session.access_token, ttl);
-      setCookie(IDENTITY, signIdentity(secret, data.user.id, now()), IDENTITY_MAX_MS / 1000);
+      setCookie(IDENTITY, signIdentity(secret, data.user.id, now()));
       // Durable server-side login record. If it cannot be created, sign-in still works but app launch
       // fails closed (no login cookie means no tickets).
       const loginSessionId = await access.startLogin(data.user.id);
-      if (loginSessionId) setCookie(LOGIN, signLogin(secret, data.user.id, loginSessionId, now()), IDENTITY_MAX_MS / 1000);
+      if (loginSessionId) setCookie(LOGIN, signLogin(secret, data.user.id, loginSessionId, now()));
       else setCookie(LOGIN, '', 0);
       if (loginSessionId && typeof session.refresh_token === 'string' && session.refresh_token.length < 2000) {
         setCookie(REFRESH, sealRefresh(secret, loginSessionId, session.expires_at, session.refresh_token), ttl);
@@ -565,7 +564,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         }
         const signOut = saved[SESSION]
           ? await Promise.allSettled([client.auth.admin.signOut(saved[SESSION], 'global')]) : [];
-        const revoked = await settleRevocation('logout', current?.id, cookieIdentity());
+        const revoked = await settleRevocation('logout', current?.id, cookieIdentity(), verifiedLogin(secret, saved[LOGIN], now())?.userId);
         // A sign-out error for a token that is already invalid is harmless; app revocation must succeed.
         const signOutFailed = signOut.length && current
           && (signOut[0].status === 'rejected' || signOut[0].value?.error);
@@ -577,7 +576,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       if (action === 'founders') return reply(200, await payments.founders());
       if (!['account', 'reset', 'profile', 'profile-logo', 'session', 'launch', 'launch-options', 'checkout', 'payment_reconcile', 'admin_audit', 'trial_start', 'trial_status'].includes(action)) return reply(400, { error: 'Unknown operation.' });
-      let active = saved[SESSION] && activityValid(secret, saved[ACTIVITY], now());
+      let active = false;
       const { data: identity, error: identityError } = saved[SESSION]
         ? await client.auth.getUser(saved[SESSION]) : { data: {}, error: true };
       if (saved[SESSION] && identityError && (identityError.name === 'AuthRetryableFetchError' || identityError.status >= 500 || identityError.status === 429)) {
@@ -585,13 +584,16 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       }
       const login = verifiedLogin(secret, saved[LOGIN], now());
       const loginSessionId = login && login.userId === identity.user?.id ? login.loginSessionId : null;
-      if (!active && !identityError && identity.user?.email_confirmed_at && loginSessionId && appAccess.loginLive) {
-        // The portal cookie cannot see activity in another app. Check its server-owned,
-        // user-bound login without touching it; expired/revoked logins remain denied.
+      const activitySigned = activityValid(secret, saved[ACTIVITY], now());
+      // The signed login is a pointer only. The durable record decides idle and revocation.
+      active = Boolean(saved[SESSION] && login && activitySigned);
+      if (!identityError && identity.user?.email_confirmed_at && loginSessionId) {
         let durableLive = null;
-        try { durableLive = await appAccess.loginLive(identity.user.id, loginSessionId); } catch { /* Unknown; fail closed without revoking. */ }
+        try { durableLive = await appAccess.loginLive(identity.user.id, loginSessionId); } catch { /* fail closed */ }
         if (durableLive === null) return reply(503, { error: 'Session validation is temporarily unavailable. Try again shortly.' });
         active = durableLive === true;
+      } else if (!identityError) {
+        active = false;
       }
       if (!active || identityError || !identity.user?.email_confirmed_at) {
         // Evidence only. The existing denial and revocation path remains unchanged.
@@ -613,7 +615,7 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
         if (expired || saved[ACTIVITY] || saved[LOGIN]) clearAll();
         // MYOPS session ended (inactivity or expired/invalid token): app access ends with it.
         // A failed revocation stays queued (signed pending marker); it must not turn into repeated errors here.
-        await settleRevocation('inactivity', knownUser, cookieIdentity());
+        await settleRevocation('inactivity', knownUser, cookieIdentity(), login?.userId);
         if (action === 'session') return reply(200, { signedIn: false, ...unreleasedProductStates(env) });
         return reply(401, expired ? { error: 'Your session ended. Sign in again.', reason: verifiedExpiryReason ? 'jwt_expired' : 'inactive' } : { error: 'Sign in to continue.' });
       }
@@ -630,6 +632,9 @@ export function createAuthHandler({ env = process.env, clientFactory = createCli
       // Only genuine user activity is recorded server-side (30 s throttle); app polling never is.
       if (!(action === 'session' && body.activity === false) && action !== 'trial_status') {
         touch();
+        setCookie(IDENTITY, signIdentity(secret, identity.user.id, now()));
+        // Convert legacy persistent login cookies to browser-session cookies without changing their signature.
+        setCookie(LOGIN, saved[LOGIN]);
         if (loginSessionId && await appAccess.touchLogin(identity.user.id, loginSessionId) === false) {
           // The durable record says this login is over (expired, swept or revoked elsewhere).
           clearAll();
